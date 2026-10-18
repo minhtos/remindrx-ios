@@ -24,22 +24,51 @@ enum MealRelation: String, Codable, CaseIterable, Identifiable {
 }
 
 enum FrequencyKind: String, CaseIterable, Identifiable {
-    case timesDaily, everyHours, bedtime, asNeeded
+    case timesDaily, everyHours, bedtime, threeTimesWeekly, onceWeekly, everyOtherDay, asNeeded
     var id: String { rawValue }
     var label: String {
         switch self {
         case .timesDaily: "Times per day"
         case .everyHours: "Every N hours"
         case .bedtime: "At bedtime"
-        case .asNeeded: "As needed (no reminders)"
+        case .threeTimesWeekly: "3 times a week"
+        case .onceWeekly: "Once a week"
+        case .everyOtherDay: "Every other day"
+        case .asNeeded: "As needed"
         }
     }
+}
+
+/// Schedules longer than a day. Which days they fall on is the patient's choice at confirmation (the anchor):
+/// a start day for 3 times a week, the weekday for once a week, today or tomorrow for every other day.
+enum WeeklyPattern: String, CaseIterable {
+    case threeTimes = "tiw"
+    case once = "weekly"
+    case everyOtherDay = "qod"
+
+    /// Doses per 14 days: whole numbers, so supply math stays exact (every other day is 3.5 a week).
+    var dosesPerFortnight: Int {
+        switch self {
+        case .threeTimes: 6
+        case .once: 2
+        case .everyOtherDay: 7
+        }
+    }
+
+    /// The three allowed day sets for 3 times a week, keyed by start day (Sun, Mon, Tue).
+    static let threeTimesStarts: [Int: Set<Int>] = [1: [1, 3, 5], 2: [2, 4, 6], 3: [3, 5, 7]]
+}
+
+/// When a once-a-day dose is taken if the label says nothing more exact. Evening is not bedtime.
+enum DoseTimeOfDay: String, Codable, CaseIterable {
+    case morning, evening
 }
 
 enum Frequency: Hashable, RawRepresentable, Codable {
     case timesDaily(Int)
     case everyHours(Int)
     case bedtime
+    case weekly(WeeklyPattern)
     case asNeeded
 
     init(from decoder: Decoder) throws {
@@ -63,6 +92,9 @@ enum Frequency: Hashable, RawRepresentable, Codable {
         case "daily": guard let n else { return nil }; self = .timesDaily(n)
         case "hours": guard let n else { return nil }; self = .everyHours(n)
         case "bedtime": self = .bedtime
+        case "pattern":
+            guard parts.count == 2, let pattern = WeeklyPattern(rawValue: parts[1]) else { return nil }
+            self = .weekly(pattern)
         case "prn": self = .asNeeded
         default: return nil
         }
@@ -73,6 +105,7 @@ enum Frequency: Hashable, RawRepresentable, Codable {
         case .timesDaily(let n): "daily:\(n)"
         case .everyHours(let n): "hours:\(n)"
         case .bedtime: "bedtime"
+        case .weekly(let pattern): "pattern:\(pattern.rawValue)"
         case .asNeeded: "prn"
         }
     }
@@ -82,6 +115,9 @@ enum Frequency: Hashable, RawRepresentable, Codable {
         case .timesDaily: .timesDaily
         case .everyHours: .everyHours
         case .bedtime: .bedtime
+        case .weekly(.threeTimes): .threeTimesWeekly
+        case .weekly(.once): .onceWeekly
+        case .weekly(.everyOtherDay): .everyOtherDay
         case .asNeeded: .asNeeded
         }
     }
@@ -89,7 +125,7 @@ enum Frequency: Hashable, RawRepresentable, Codable {
     var value: Int {
         switch self {
         case .timesDaily(let n), .everyHours(let n): n
-        case .bedtime, .asNeeded: 1
+        case .bedtime, .weekly, .asNeeded: 1
         }
     }
 
@@ -99,7 +135,7 @@ enum Frequency: Hashable, RawRepresentable, Codable {
         switch self {
         case .timesDaily(let n): (1...ScheduleLimits.maxSlotsPerDay).contains(n)
         case .everyHours(let h): (3...24).contains(h)
-        case .bedtime, .asNeeded: true
+        case .bedtime, .weekly, .asNeeded: true
         }
     }
 
@@ -108,8 +144,16 @@ enum Frequency: Hashable, RawRepresentable, Codable {
         case .timesDaily: .timesDaily(min(max(value, 1), ScheduleLimits.maxSlotsPerDay))
         case .everyHours: .everyHours(min(max(value, 3), 24))
         case .bedtime: .bedtime
+        case .threeTimesWeekly: .weekly(.threeTimes)
+        case .onceWeekly: .weekly(.once)
+        case .everyOtherDay: .weekly(.everyOtherDay)
         case .asNeeded: .asNeeded
         }
+    }
+
+    var weeklyPattern: WeeklyPattern? {
+        if case .weekly(let pattern) = self { return pattern }
+        return nil
     }
 
     var summary: String {
@@ -119,6 +163,9 @@ enum Frequency: Hashable, RawRepresentable, Codable {
         case .timesDaily(let n): "\(n) times daily"
         case .everyHours(let n): "Every \(n) hours"
         case .bedtime: "At bedtime"
+        case .weekly(.threeTimes): "3 times a week"
+        case .weekly(.once): "Once a week"
+        case .weekly(.everyOtherDay): "Every other day"
         case .asNeeded: "As needed"
         }
     }
@@ -136,6 +183,21 @@ struct MedicationSpec: Equatable {
     var relation: MealRelation
     var weekdays: Set<Int>          // 1 = Sunday ... 7 = Saturday (Calendar convention)
     var customMinutes: [Int]        // empty = derive from frequency + meal times
+    var firstDoseMinute: Int? = nil     // patient-declared first dose; nil = the suggested default
+    var timeOfDay: DoseTimeOfDay = .morning
+    var startDate: Date? = nil          // every other day: the first dose day (the parity anchor)
+    var specialTiming: SpecialTiming? = nil
+
+    /// Whether a dose falls on this calendar day: its weekday is chosen and, every other day, it is an
+    /// even number of days from the start date.
+    func isScheduled(on date: Date, calendar: Calendar = .current) -> Bool {
+        guard weekdays.contains(calendar.component(.weekday, from: date)) else { return false }
+        guard frequency == .weekly(.everyOtherDay) else { return true }
+        guard let startDate,
+              let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: startDate),
+                                                 to: calendar.startOfDay(for: date)).day else { return false }
+        return days % 2 == 0
+    }
 }
 
 // MARK: - SwiftData models
@@ -163,6 +225,16 @@ final class Medication {
     var newBottleReviewPending: Bool = false
     /// When the patient last stated, instead of rescanning, that the new bottle's directions match the record.
     var patientConfirmedUnchangedAt: Date?
+    // Dose timing (see ScheduleEngine.suggestion): the patient's first dose time (nil = suggested default),
+    // morning or evening for a once-a-day dose, and the start day of an every-other-day schedule.
+    var firstDoseMinute: Int?
+    var timeOfDayRaw: String = DoseTimeOfDay.morning.rawValue
+    var patternStartDate: Date?
+    // As needed (PRN), from the label: shortest time between doses and most doses a day (nil = not stated or
+    // not countable in doses), and whether to remind when the next dose is allowed.
+    var prnIntervalHours: Int?
+    var prnMaxPerDay: Int?
+    var prnReminderEnabled: Bool = true
 
     /// Nil unless the draft is ready to save: a frequency the patient chose or confirmed,
     /// and, for a scanned label, an explicit "checked against my label" confirmation.
@@ -191,8 +263,16 @@ final class Medication {
         quantityDispensed = d.quantity
         fillDate = d.fillDate
         refillsRemaining = d.refillsRemaining.map { max($0, 0) }
+        firstDoseMinute = d.firstDoseMinute
+        timeOfDayRaw = d.timeOfDay.rawValue
+        patternStartDate = d.startDate
+        prnIntervalHours = d.prnIntervalHours
+        prnMaxPerDay = d.prnMaxPerDay
+        prnReminderEnabled = d.prnReminderEnabled
         return true
     }
+
+    var timeOfDay: DoseTimeOfDay { DoseTimeOfDay(rawValue: timeOfDayRaw) ?? .morning }
 
     var patientConfirmedUnchanged: Bool { patientConfirmedUnchangedAt != nil }
 
@@ -237,7 +317,17 @@ final class Medication {
 
     var spec: MedicationSpec {
         MedicationSpec(id: id, frequency: frequency, relation: mealRelation,
-                       weekdays: Set(weekdays), customMinutes: customMinutes)
+                       weekdays: Set(weekdays), customMinutes: customMinutes,
+                       firstDoseMinute: firstDoseMinute, timeOfDay: timeOfDay, startDate: patternStartDate,
+                       specialTiming: SpecialTiming.match(name: name))
+    }
+
+    /// What the as-needed guard and its availability reminder need; nil unless this is an as-needed medication.
+    func prnPlan(doses: [DoseEvent]) -> PRNPlan? {
+        guard frequency == .asNeeded else { return nil }
+        let taken = doses.filter { $0.medicationID == id && $0.status == .taken }.map(\.resolvedAt)
+        return PRNPlan(medicationID: id, name: displayName, intervalHours: prnIntervalHours,
+                       maxPerDay: prnMaxPerDay, reminderEnabled: prnReminderEnabled, doses: taken)
     }
 
     var refillSupply: RefillSupply {
@@ -254,12 +344,12 @@ final class DoseEvent {
     var statusRaw: String
     var resolvedAt: Date
 
-    init(medicationID: UUID, day: Date, slotMinute: Int, status: DoseStatus) {
+    init(medicationID: UUID, day: Date, slotMinute: Int, status: DoseStatus, resolvedAt: Date = .now) {
         self.medicationID = medicationID
         self.day = day
         self.slotMinute = slotMinute
         self.statusRaw = status.rawValue
-        self.resolvedAt = .now
+        self.resolvedAt = resolvedAt
     }
 
     var status: DoseStatus { DoseStatus(rawValue: statusRaw) ?? .taken }
@@ -278,6 +368,14 @@ struct MedicationDraft: Hashable {
     var quantity: Int?
     var fillDate: Date?
     var refillsRemaining: Int?          // entered by the patient; label reading does not extract it
+    var firstDoseMinute: Int?           // nil = use the suggested first dose time
+    var timeOfDay: DoseTimeOfDay = .morning
+    var startDate: Date?                // every other day: chosen at confirmation, never defaulted
+    var prnIntervalHours: Int?          // nil = not on the label; never invented
+    var prnMaxPerDay: Int?              // in doses; nil = not on the label or not countable in doses
+    var prnReminderEnabled = true
+    /// The reminder times were printed on the label (they win over any suggested time).
+    var timesFromLabel = false
     /// The label was read but how often to take it could not be determined.
     var frequencyUnreadable = false
     /// Came from a label scan, so the patient must confirm it before it counts.
@@ -296,6 +394,20 @@ struct MedicationDraft: Hashable {
         relation = parsed.relation
         quantity = parsed.quantity
         fillDate = parsed.fillDate
+        timeOfDay = parsed.timeOfDay
+        prnIntervalHours = parsed.prnIntervalHours
+        prnMaxPerDay = parsed.prnMaxPerDay
+        // Clock times on the label beat anchor math: all of them as the reminder times when there is one per
+        // dose, otherwise the first as the first dose. The patient still confirms them like every read.
+        let stated = Array(Set(parsed.statedMinutes)).sorted()
+        if let frequency, !stated.isEmpty, frequency != .asNeeded {
+            if stated.count == ScheduleEngine.dosesPerDay(frequency) {
+                customMinutes = stated
+                timesFromLabel = true
+            } else if ScheduleEngine.usesFirstDose(frequency) {
+                firstDoseMinute = stated[0]
+            }
+        }
     }
 
     init(medication m: Medication) {
@@ -306,22 +418,49 @@ struct MedicationDraft: Hashable {
         weekdays = Set(m.weekdays); customMinutes = m.customMinutes
         quantity = m.quantityDispensed; fillDate = m.fillDate
         refillsRemaining = m.refillsRemaining
+        firstDoseMinute = m.firstDoseMinute; timeOfDay = m.timeOfDay; startDate = m.patternStartDate
+        prnIntervalHours = m.prnIntervalHours; prnMaxPerDay = m.prnMaxPerDay
+        prnReminderEnabled = m.prnReminderEnabled
+    }
+
+    /// A rescan reads the label again; the patient's own choices that no label states (first dose time,
+    /// the as-needed reminder switch) carry over. Times printed on the new label still win.
+    mutating func keepPreferences(of m: Medication) {
+        if firstDoseMinute == nil && customMinutes.isEmpty { firstDoseMinute = m.firstDoseMinute }
+        prnReminderEnabled = m.prnReminderEnabled
     }
 
     /// Everything that does not depend on other medications: a name, a frequency the patient
-    /// chose or confirmed, at least one day (unless as needed), and label confirmation for scans.
+    /// chose or confirmed, at least one day (unless as needed), the anchor of a weekly pattern,
+    /// and label confirmation for scans.
     var isReadyToSave: Bool {
         guard let frequency, frequency.isInRange,
               !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
         if frequency != .asNeeded && weekdays.isEmpty { return false }
+        if !anchorChosen { return false }
+        if let h = prnIntervalHours, !(1...24).contains(h) { return false }
+        if let n = prnMaxPerDay, n < 1 { return false }
         return !needsLabelConfirmation || confirmedAgainstLabel
+    }
+
+    /// Weekly patterns need the patient's anchor: 3 times a week = one of the three start-day sets,
+    /// once a week = exactly one weekday, every other day = a start date (on every weekday).
+    var anchorChosen: Bool {
+        switch frequency?.weeklyPattern {
+        case .threeTimes: WeeklyPattern.threeTimesStarts.values.contains(weekdays)
+        case .once: weekdays.count == 1
+        case .everyOtherDay: startDate != nil && weekdays == Set(1...7)
+        case nil: true
+        }
     }
 
     /// Nil until a frequency has been chosen: nothing can be scheduled from an unknown frequency.
     func spec(id: UUID = UUID()) -> MedicationSpec? {
         guard let frequency else { return nil }
         return MedicationSpec(id: id, frequency: frequency, relation: relation,
-                              weekdays: weekdays, customMinutes: customMinutes)
+                              weekdays: weekdays, customMinutes: customMinutes,
+                              firstDoseMinute: firstDoseMinute, timeOfDay: timeOfDay, startDate: startDate,
+                              specialTiming: SpecialTiming.match(name: name))
     }
 
     /// Nil until a frequency has been chosen, for the same reason.
@@ -352,6 +491,9 @@ struct MedicationDraft: Hashable {
             case .frequency: frequency != old.frequency
             case .relation: relation != old.relation
             case .weekdays: frequency != .asNeeded && weekdays != old.weekdays     // PRN has no days
+            case .timeOfDay: timeOfDay != old.timeOfDay
+            case .prnInterval: prnIntervalHours != old.prnIntervalHours
+            case .prnMax: prnMaxPerDay != old.prnMaxPerDay
             case .quantity: quantity != old.quantity
             case .fillDate: !sameDay(fillDate, old.fillDate)
             case .refillsRemaining: refillsRemaining != old.refillsRemaining
@@ -374,6 +516,9 @@ struct MedicationDraft: Hashable {
             if weekdays.isEmpty { return "No days" }
             let symbols = Calendar.current.shortWeekdaySymbols
             return weekdays.filter { (1...7).contains($0) }.sorted().map { symbols[$0 - 1] }.joined(separator: ", ")
+        case .timeOfDay: return timeOfDay == .evening ? "In the evening" : "In the morning"
+        case .prnInterval: return prnIntervalHours.map { "At least \($0) hours apart" } ?? "Not on label"
+        case .prnMax: return prnMaxPerDay.map { "At most \($0) a day" } ?? "Not on label"
         case .quantity: return quantity.map(String.init) ?? notSet
         case .fillDate: return fillDate?.formatted(date: .abbreviated, time: .omitted) ?? notSet
         case .refillsRemaining: return refillsRemaining.map(String.init) ?? notSet
@@ -384,7 +529,8 @@ struct MedicationDraft: Hashable {
 /// A field the rescan review compares against the saved record. The prescriber is not stored, so it
 /// cannot be compared.
 enum DraftField: String, CaseIterable, Identifiable {
-    case name, strength, instructions, frequency, relation, weekdays, quantity, fillDate, refillsRemaining
+    case name, strength, instructions, frequency, relation, weekdays, timeOfDay, prnInterval, prnMax,
+         quantity, fillDate, refillsRemaining
     var id: String { rawValue }
     var label: String {
         switch self {
@@ -394,6 +540,9 @@ enum DraftField: String, CaseIterable, Identifiable {
         case .frequency: "How often"
         case .relation: "Meals"
         case .weekdays: "Days"
+        case .timeOfDay: "Time of day"
+        case .prnInterval: "Time between doses"
+        case .prnMax: "Most doses a day"
         case .quantity: "Quantity dispensed"
         case .fillDate: "Fill date"
         case .refillsRemaining: "Refills left"

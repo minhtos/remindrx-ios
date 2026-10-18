@@ -15,7 +15,8 @@ Set your signing team, bundle id (`project.yml`), then run on a **real device** 
 ## Architecture
 | Layer | Files | Notes |
 |---|---|---|
-| Scheduling core (pure) | `Models/ScheduleEngine.swift` | frequency + meal relation + routine → reminder minutes; merges drugs sharing a time into one *slot*; enforces limits |
+| Scheduling core (pure) | `Models/ScheduleEngine.swift`, `Models/SpecialTiming.swift` | frequency + meal relation + first dose + routine → suggested reminder minutes with reasons; sleep-window protection; weekly patterns by date; merges drugs sharing a time into one *slot*; enforces limits (see [Dosing logic](#dosing-logic)) |
+| As-needed guard (pure) | `Models/PRNGuard.swift` | last dose, next dose OK, too-early and daily-max warnings, the "you may take it again" reminder time |
 | Persistence | `Models/Models.swift` | SwiftData `Medication`, `DoseEvent`; `quantityDispensed` + `fillDate` drive refill alerts, `refillsRemaining` drives the renewal ladder |
 | Refill run-out (pure) | `Models/RefillPlanner.swift` | doses/day → days of supply (rounded down) → runout date → alert dates at runout − 7 and − 5 days; renewal alert at runout − 10 / − 14 days when no refills are left |
 | Refill sync (pure) | `Models/SyncPlanner.swift` | one pickup date for every scheduled medication: per-medication gap, pharmacy short-fill size, pharmacist summary, alert anchor |
@@ -30,8 +31,8 @@ iOS keeps only 64 pending local notifications and silently drops the furthest-ou
 ### Notification budget
 RemindRx holds itself to **60 pending requests** (`NotificationBudget.cap`), below iOS's 64, so iOS never has to drop anything. Every add goes through one gate, `NotificationScheduler.commit`, which ranks requests by tier and cuts at 60:
 
-1. **Dose reminders** (slot reminders and snoozes) — never evicted. A slot identical on every weekday is one daily repeating request; any other slot is scheduled as one-offs for the next **3 days** only. Worst case 8 × 3 + 8 snoozes = 32.
-2. **Refill alerts** — at most 2 per medication (worst case 6 × 2 = 12), plus at most 1 renewal alert per medication (6); doses + refill tier (32 + 18 = 50) always fit under 60, with or without [Refill sync](#refill-sync). See [Refill alerts](#refill-alerts) and [Renewal ladder](#renewal-ladder-and-new-bottle-rescan).
+1. **Dose reminders** (slot reminders and snoozes) — never evicted. A slot identical on every weekday is one daily repeating request; any other slot (including every every-other-day dose, which follows dates, not weekdays) is scheduled as one-offs for the next **3 days** only. Worst case 8 × 3 + 8 snoozes = 32. Same tier: the **as-needed availability reminder**, at most one per medication (6), under one fixed id `prn-<medication id>` (see [As needed](#as-needed-prn-guard)).
+2. **Refill alerts** — at most 2 per medication (worst case 6 × 2 = 12), plus at most 1 renewal alert per medication (6); doses + availability + refill tier (32 + 6 + 18 = 56) always fit under 60, with or without [Refill sync](#refill-sync). See [Refill alerts](#refill-alerts) and [Renewal ladder](#renewal-ladder-and-new-bottle-rescan).
 3. **Missed-dose nudges** — at most 2 per dose, nearest first; the first to be deferred when the budget is tight. Deferred nudges are planned again on the next replenish.
 
 The horizon is replenished by `Rescheduler.run`: app launch, every return to the foreground, medication and settings edits, and after each confirm/skip/snooze. Snoozing replaces rather than stacks: the slot's previous snooze and that dose's nudges are swapped out (same identifiers), and so is today's one-off slot reminder if it would fire during the snooze. Known limit: a weekday-specific schedule runs out after 3 days if the app is never opened; daily schedules repeat and never run out.
@@ -39,7 +40,7 @@ The horizon is replenished by `Rescheduler.run`: app launch, every return to the
 ### Refill alerts
 `RefillPlanner` (pure, no UI or notification code) estimates when a medication runs out from its quantity dispensed, fill date, frequency and scheduled days:
 
-- **Doses per day**, averaged over the week: times daily *n* → *n* × active days / 7; every *N* hours → 24 / *N* × active days / 7; bedtime → 1 × active days / 7. A medication taken every day has 7 active days.
+- **Doses per day**, averaged over the week: times daily *n* → *n* × active days / 7; every *N* hours → 24 / *N* × active days / 7; bedtime → 1 × active days / 7. A medication taken every day has 7 active days. Weekly patterns use exact doses per week: 3 times a week → 3 / 7, once a week → 1 / 7, every other day → 3.5 / 7 (computed as whole doses per 14 days, so days of supply = floor(quantity ÷ (doses per week / 7)) with no rounding drift: 12 tablets 3 times a week is exactly 28 days).
 - **Days of supply = floor(quantity / doses per day).** Rounding rule (pharmacy convention, conservative): **always round down**. A partial day does not count toward supply, so the app never says supply lasts longer than it could (30 tablets at 4 a day is 7 days, not 7.5 or 8).
 - **Runout date** = fill date + days of supply (calendar days).
 - **Alerts** at 10:00 on runout − 7 days and runout − 5 days, in the refill tier of the budget gate. Identifiers are stable per medication (`refill-<medication id>-7` / `-5`), and every replenish rebuilds them, so editing the fill date, quantity or frequency replaces the old alerts instead of adding more.
@@ -71,8 +72,29 @@ Medications → **Refill sync** lines every scheduled medication up to **one pic
 - **Alerts** (only while "Use this date for refill alerts" is on): the − 7 / − 5 refill alerts and the renewal ladder alert of each synced medication count back from the sync date instead of its own runout, **except** for a medication that runs out before the sync date: its alerts keep counting back from its own runout (the short fill has to be picked up by then), and their text asks for the short fill. So alerts can only move earlier, never past a runout. Same identifiers (`refill-<id>-7` / `-5` / `-renewal`), same refill tier, same `commit` gate, same per-medication counts (worst case still 32 + 12 + 6 = 50 ≤ 60). Dose reminders don't change. Every replenish recomputes the plan, so medications added later join it, and turning sync off restores per-medication alerts exactly.
 - **Known limit:** "Mark refilled" records the new bottle only and doesn't count tablets left in the old one, so a short fill picked up before the runout can make the estimated runout come a little early (the safe direction).
 
+### Dosing logic
+How suggested reminder times are chosen (`ScheduleEngine.suggestion`, pure). Every suggestion is shown on the review screen with its reason and confirmed by the patient like every read; nothing is saved or scheduled unconfirmed.
+
+**Precedence:** custom times (the patient's, or clock times printed on the label) > meal-tied timing > strict every-*N*-hours math > first-dose anchoring.
+
+1. **Twice a day / every 12 hours** (loose): the second dose ~12 hours after the patient's **first dose** (asked on the review screen and the edit screen; default breakfast for twice a day, wake-up for every 12 hours), tightened toward 10 hours if 12 would pass bedtime. No strict BID-vs-q12h policing.
+2. **3 times a day**: spread across waking hours from the first dose (at most 8, at least 6 hours apart), not strict every 8 hours: 8:00 / 15:00 / 22:00 with the defaults. **Sleep window** = after bedtime until wake-up (Settings → Daily routine, 7:00 / 22:00 by default). No suggested dose lands in it: if spacing would, the first dose moves earlier and the screen says why; a time inside it moves to the nearer edge, also with a note. Exceptions: every-*N*-hours schedules (around the clock on purpose, e.g. an antibiotic's 23:00 dose) and special timing (7).
+3. **As needed** — see [As needed (PRN) guard](#as-needed-prn-guard).
+4. **Weekly patterns**, one anchor picker on the review screen ("Which days"): 3 times a week (start Sun / Mon / Tue → Sun-Tue-Thu / Mon-Wed-Fri / Tue-Thu-Sat), once a week (the weekday), every other day ("today" or "tomorrow is a dose day", stored as the start date; parity by calendar date). Saving is blocked until the anchor is chosen. The dose time follows the once-a-day rules. Twice a week, monthly, every 3+ days and tapers stay unread (manual choice).
+5. **Once a day**: morning = the breakfast setting; "at night / in the evening" = midway between dinner and bedtime (20:00 by default); "at bedtime / HS" = the bedtime setting. Evening and bedtime are distinct.
+6. **Clock times on the label** ("at 9 AM and 9 PM") win over the anchor math: one per dose becomes the reminder times, a single one for several doses becomes the first dose.
+7. **Special timing** (`Models/SpecialTiming.swift`): levothyroxine (Synthroid, Levoxyl, Tirosint, Unithroid, Euthyrox) and every proton-pump inhibitor — omeprazole (Prilosec), esomeprazole (Nexium), pantoprazole (Protonix), lansoprazole (Prevacid), dexlansoprazole (Dexilant), rabeprazole (Aciphex) — once a day: 1 hour before breakfast, overriding the morning default and the sleep-window shift, with the reason shown ("works best on an empty stomach — 1 hour before breakfast"). Exact drug-name token match, case-insensitive: esomeprazole is its own entry, liothyronine does not match levothyroxine; alendronate is not in the table. An evening, with-meal or after-meal label keeps its own time.
+
+Meal-tied timing (twice a day after meals 8:30 / 18:30, 3 times a day before meals 7:30 / 12:00 / 17:30) and every-*N*-hours interval math (every 8 hours 7:00 / 15:00 / 23:00) are unchanged.
+
+### As-needed (PRN) guard
+The label reader extracts the minimum interval ("every 6 hours as needed" → 6 h; "q4-6h PRN" → 4 h, the shortest) and the daily max ("max 8 tablets/day"; counted in doses only when it converts cleanly, e.g. 2 tablets a dose → 4 doses; "1-2 tablets" or a unit mismatch → not counted). Both are editable on the review screen. **No interval on the label → none is invented**: last dose only, no "next dose OK" time, no reminder.
+
+- **Today** (always on): last taken, "Next dose OK at …", doses today (against the label max when countable), **Log a dose**. Logging sooner than the interval, or at the daily max, shows the reason and needs an explicit **Log anyway**.
+- **Availability reminder**: one notification at last dose + interval ("You may take *medication* again if needed"), on by default for as-needed medications with an interval, switchable per medication. One fixed id per medication (`prn-<id>`), rebuilt on every replenish, so each logged dose replaces it; dose tier of the same `commit` gate; no Snooze action.
+
 ### AI interpretation
-Default is a rule-based parser that handles common sig phrasing (BID/TID/QID, "every N hours", bedtime, PRN, before/after/with meals). To use an LLM, host a small endpoint and set `LABEL_PROXY_URL` in `project.yml` (contract in `RemoteInterpreter`). Never embed an API key in the app. Labels contain patient names, so sending text off-device needs a privacy review (and a BAA if you are a covered entity).
+Default is a rule-based parser that handles common sig phrasing (BID/TID/QID, "every N hours", bedtime, evening, 3 times a week / once a week / every other day, PRN with interval and daily max, before/after/with meals, clock times). To use an LLM, host a small endpoint and set `LABEL_PROXY_URL` in `project.yml` (contract in `RemoteInterpreter`). Never embed an API key in the app. Labels contain patient names, so sending text off-device needs a privacy review (and a BAA if you are a covered entity).
 
 ### Safety
 The patient **always reviews the parsed result** before saving; unreadable frequencies force a manual choice. This is a reminder tool, not medical advice.
@@ -86,5 +108,5 @@ No medical or scheduling logic changed here.
 
 ## Roadmap
 1. ~~Refill alerts~~ — shipped (see [Refill alerts](#refill-alerts)). ~~Renewal ladder + new-bottle rescan~~ — built on `feature/renewal-ladder` (see [Renewal ladder](#renewal-ladder-and-new-bottle-rescan)). ~~Refill sync~~ — built on `feature/refillsync`, stacked on `feature/renewal-ladder` (see [Refill sync](#refill-sync)).
-2. Missed-dose follow-up nags, caregiver notifications.
+2. Missed-dose follow-up nags, caregiver notifications. ~~Dosing-logic refinement~~ — built on `feature/dosing-logic` (see [Dosing logic](#dosing-logic)). Out of scope there: tapers / dose packs, twice a week, monthly.
 3. ~~App icon, onboarding~~ — built on `feature/demo-polish` (see [Demo polish](#demo-polish-icon-onboarding-empty-states)). Localization, HealthKit/Medications integration.

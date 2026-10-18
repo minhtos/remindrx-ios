@@ -25,7 +25,7 @@ struct SettingsView: View {
                 } header: {
                     Text("Daily routine")
                 } footer: {
-                    Text("Reminders are placed around these times. \"Before meal\" is \(-ScheduleEngine.beforeMealOffset) minutes earlier, \"after meal\" is \(ScheduleEngine.afterMealOffset) minutes later.")
+                    Text("Reminders are placed around these times. \"Before meal\" is \(-ScheduleEngine.beforeMealOffset) minutes earlier, \"after meal\" is \(ScheduleEngine.afterMealOffset) minutes later. Suggested times stay between wake-up and bedtime; only every-N-hours schedules and medications best taken before breakfast can fall outside them.")
                 }
 
                 Section("Snooze") {

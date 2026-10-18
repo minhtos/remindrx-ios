@@ -8,6 +8,14 @@ struct TodayView: View {
     @AppStorage(MealTimes.Key.snooze) private var snoozeMinutes = 10
     @State private var snoozedUntil: [Int: Date] = [:]
     @State private var showAdd = false
+    /// An as-needed dose the patient tried to log early or past the daily max, waiting for "Log anyway".
+    @State private var pendingPRN: PendingPRN?
+
+    private struct PendingPRN: Identifiable {
+        var medication: Medication
+        var warnings: [PRNWarning]
+        var id: UUID { medication.id }
+    }
 
     /// A dose can be confirmed starting this long before its scheduled time.
     private let confirmWindow = 60
@@ -22,6 +30,15 @@ struct TodayView: View {
             .navigationTitle("Today")
             .background(Theme.Palette.canvas)
             .sheet(isPresented: $showAdd) { AddMedicationView() }
+            .alert("Log this dose anyway?", isPresented: Binding(get: { pendingPRN != nil },
+                                                                 set: { if !$0 { pendingPRN = nil } }),
+                   presenting: pendingPRN) { pending in
+                Button("Log anyway", role: .destructive) { logPRN(pending.medication, at: .now) }
+                Button("Cancel", role: .cancel) {}
+            } message: { pending in
+                Text(pending.warnings.map(PRNGuard.text).joined(separator: "\n\n")
+                     + "\n\nIf you're not sure, check with your pharmacist.")
+            }
         }
     }
 
@@ -30,8 +47,7 @@ struct TodayView: View {
     @ViewBuilder
     private func content(now: Date) -> some View {
         let cal = Calendar.current
-        let weekday = cal.component(.weekday, from: now)
-        let slots = ScheduleEngine.slots(for: meds.map(\.spec), on: weekday, meals: .current)
+        let slots = ScheduleEngine.slots(for: meds.map(\.spec), onDay: now, calendar: cal, meals: .current)
         let todays = events.filter { cal.isDate($0.day, inSameDayAs: now) }
         let byID = Dictionary(uniqueKeysWithValues: meds.map { ($0.id, $0) })
         let asNeeded = meds.filter { $0.frequency == .asNeeded }
@@ -91,7 +107,11 @@ struct TodayView: View {
                         VStack(alignment: .leading, spacing: Theme.Space.s) {
                             Text("As needed").font(Theme.Font.title)
                             ForEach(asNeeded) { med in
-                                Text(med.displayName).font(Theme.Font.body).foregroundStyle(Theme.Palette.inkMuted)
+                                if let plan = med.prnPlan(doses: events) {
+                                    PRNCard(medication: med, status: PRNGuard.status(plan, now: now), now: now) {
+                                        tryLogPRN(med, plan: plan, now: now)
+                                    }
+                                }
                             }
                         }
                         .padding(.top, Theme.Space.s)
@@ -137,6 +157,19 @@ struct TodayView: View {
             await NotificationScheduler.shared.clear(minute: slot.minute)
             await Rescheduler.run(context)      // drops follow-ups for this dose, refills the budget
         }
+    }
+
+    /// Logs straight away unless the guard has a warning; then the patient must explicitly choose "Log anyway".
+    private func tryLogPRN(_ med: Medication, plan: PRNPlan, now: Date) {
+        let warnings = PRNGuard.warnings(plan, loggingAt: now)
+        if warnings.isEmpty { logPRN(med, at: now) } else { pendingPRN = PendingPRN(medication: med, warnings: warnings) }
+    }
+
+    private func logPRN(_ med: Medication, at time: Date) {
+        context.insert(DoseEvent(medicationID: med.id, day: Calendar.current.startOfDay(for: time),
+                                 slotMinute: time.minutesOfDay, status: .taken, resolvedAt: time))
+        try? context.save()
+        Task { await Rescheduler.run(context) }     // replaces this medication's "you may take it again" reminder
     }
 
     private func snooze(_ slot: DoseSlot, minutes: Int, meds: [UUID: Medication], now: Date) {
@@ -237,6 +270,56 @@ struct SlotCard: View {
             }
             .font(Theme.Font.body)
         }
+    }
+}
+
+// MARK: - As-needed card
+
+/// The always-on as-needed guard: last dose, when the next one is OK (only with an interval on the label),
+/// and doses today against the label's max (only when it counts in doses).
+struct PRNCard: View {
+    let medication: Medication
+    let status: PRNStatus
+    let now: Date
+    let onLog: () -> Void
+
+    var body: some View {
+        Card {
+            VStack(alignment: .leading, spacing: Theme.Space.s) {
+                Text(medication.displayName).font(Theme.Font.title).foregroundStyle(Theme.Palette.ink)
+                Label(lastTaken, systemImage: "clock.arrow.circlepath")
+                    .font(Theme.Font.body).foregroundStyle(Theme.Palette.inkMuted)
+                if let next = status.nextOK {
+                    if next > now {
+                        Label("Next dose OK at \(next.formatted(date: .omitted, time: .shortened))", systemImage: "hourglass")
+                            .font(Theme.Font.body).foregroundStyle(Theme.Palette.ink)
+                    } else {
+                        Label("OK to take again if needed", systemImage: "checkmark.circle")
+                            .font(Theme.Font.body).foregroundStyle(Theme.Palette.success)
+                    }
+                }
+                Label(dosesToday, systemImage: "number.circle")
+                    .font(Theme.Font.caption).foregroundStyle(Theme.Palette.inkMuted)
+                Button("Log a dose", action: onLog)
+                    .buttonStyle(SecondaryButtonStyle())
+                    .accessibilityHint("Records that you took a dose of \(medication.displayName) now.")
+            }
+            .fixedSize(horizontal: false, vertical: true)
+        }
+        .accessibilityElement(children: .contain)
+    }
+
+    private var lastTaken: String {
+        guard let last = status.lastTaken else { return "No dose logged yet" }
+        return Calendar.current.isDateInToday(last)
+            ? "Last taken at \(last.formatted(date: .omitted, time: .shortened))"
+            : "Last taken \(last.formatted(date: .abbreviated, time: .shortened))"
+    }
+
+    private var dosesToday: String {
+        let n = status.dosesToday
+        if let max = status.maxPerDay { return "\(n) of \(max) doses today (your label's max)" }
+        return "\(n) dose\(n == 1 ? "" : "s") today"
     }
 }
 

@@ -66,7 +66,7 @@ enum FollowUpPlanner {
         for offset in 0..<horizonDays {
             guard let day = calendar.date(byAdding: .day, value: offset, to: today),
                   let nextDay = calendar.date(byAdding: .day, value: 1, to: day) else { continue }
-            let slots = ScheduleEngine.slots(for: specs, on: calendar.component(.weekday, from: day), meals: meals)
+            let slots = ScheduleEngine.slots(for: specs, onDay: day, calendar: calendar, meals: meals)
 
             for (i, slot) in slots.enumerated() {
                 let outstanding = slot.medicationIDs.filter {
