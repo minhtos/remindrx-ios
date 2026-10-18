@@ -16,11 +16,11 @@ Set your signing team, bundle id (`project.yml`), then run on a **real device** 
 | Layer | Files | Notes |
 |---|---|---|
 | Scheduling core (pure) | `Models/ScheduleEngine.swift` | frequency + meal relation + routine → reminder minutes; merges drugs sharing a time into one *slot*; enforces limits |
-| Persistence | `Models/Models.swift` | SwiftData `Medication`, `DoseEvent`; `quantityDispensed` + `fillDate` drive refill alerts |
-| Refill run-out (pure) | `Models/RefillPlanner.swift` | doses/day → days of supply (rounded down) → runout date → alert dates at runout − 7 and − 5 days |
+| Persistence | `Models/Models.swift` | SwiftData `Medication`, `DoseEvent`; `quantityDispensed` + `fillDate` drive refill alerts, `refillsRemaining` drives the renewal ladder |
+| Refill run-out (pure) | `Models/RefillPlanner.swift` | doses/day → days of supply (rounded down) → runout date → alert dates at runout − 7 and − 5 days; renewal alert at runout − 10 / − 14 days when no refills are left |
 | Label reading | `Services/TextRecognizer.swift`, `LabelInterpreter.swift` | VisionKit scanner + Vision OCR (on-device) → `RuleBasedInterpreter`; optional `RemoteInterpreter` (LLM via your proxy) |
 | Reminders | `Services/NotificationScheduler.swift`, `Models/NotificationBudget.swift` | one notification per slot over a rolling 3-day horizon, snooze action, missed-dose nudges, refill alerts; one budget gate (≤ 60 pending) |
-| UI | `Views/`, `Design/Theme.swift`, `DESIGN.md` | Today (swipe to confirm), Medications (with days of supply left), Weekly schedule, Settings |
+| UI | `Views/`, `Design/Theme.swift`, `DESIGN.md` | Today (swipe to confirm), Medications (with days of supply and refills left; Mark refilled, new-bottle rescan), Weekly schedule, Settings |
 
 ### Why notifications are per slot
 iOS keeps only 64 pending local notifications and silently drops the furthest-out ones beyond that. 6 drugs × 8 times × 7 days would be 336, so reminders are per *time slot* (≤ 8/day). That is also why the cap is 8 slots/day.
@@ -29,7 +29,7 @@ iOS keeps only 64 pending local notifications and silently drops the furthest-ou
 RemindRx holds itself to **60 pending requests** (`NotificationBudget.cap`), below iOS's 64, so iOS never has to drop anything. Every add goes through one gate, `NotificationScheduler.commit`, which ranks requests by tier and cuts at 60:
 
 1. **Dose reminders** (slot reminders and snoozes) — never evicted. A slot identical on every weekday is one daily repeating request; any other slot is scheduled as one-offs for the next **3 days** only. Worst case 8 × 3 + 8 snoozes = 32.
-2. **Refill alerts** — at most 2 per medication (worst case 6 × 2 = 12); doses + refills (44) always fit under 60. See [Refill alerts](#refill-alerts).
+2. **Refill alerts** — at most 2 per medication (worst case 6 × 2 = 12), plus at most 1 renewal alert per medication (6); doses + refill tier (32 + 18 = 50) always fit under 60. See [Refill alerts](#refill-alerts) and [Renewal ladder](#renewal-ladder-and-new-bottle-rescan).
 3. **Missed-dose nudges** — at most 2 per dose, nearest first; the first to be deferred when the budget is tight. Deferred nudges are planned again on the next replenish.
 
 The horizon is replenished by `Rescheduler.run`: app launch, every return to the foreground, medication and settings edits, and after each confirm/skip/snooze. Snoozing replaces rather than stacks: the slot's previous snooze and that dose's nudges are swapped out (same identifiers), and so is today's one-off slot reminder if it would fire during the snooze. Known limit: a weekday-specific schedule runs out after 3 days if the app is never opened; daily schedules repeat and never run out.
@@ -45,6 +45,16 @@ The horizon is replenished by `Rescheduler.run`: app launch, every return to the
 
 The Medications list and the medication's edit screen show the estimate ("About 12 days left — runs out around Nov 2"), or what is needed to make one, a note for PRN medications, or a "ran out" state (icon + text, not color alone).
 
+### Renewal ladder and new-bottle rescan
+`refillsRemaining` (optional) is entered by the patient in the medication form. Label reading does not extract a refill count, and its scope was not expanded for this. Unknown (empty) or more than 0 behaves exactly like plain refill alerts.
+
+- **Mark refilled** (medication screen): the patient checks the new fill date and quantity; refills left counts down by one (never below 0; unknown stays unknown). Replanning rebuilds the refill-tier alerts under the same stable identifiers, so they are replaced, never duplicated.
+- **Renewal ladder**, when refills left is 0: script length is classified from days of supply. **≤ 45 days is a ~30-day script → "start renewal" alert at runout − 10 days; > 45 days is ~90-day → runout − 14 days** (10:00). It is *additive*: the − 7 / − 5 alerts stay as order reminders. Copy: "Time to start a renewal — *medication* has no refills left. Please contact your prescriber's office to renew it — about *N* days left." Refill tier of the budget gate, identifier `refill-<medication id>-renewal`, rebuilt with the other refill alerts. Same exclusions as refill alerts: none for as-needed (PRN) medications (same explanatory note), missing quantity or fill date, already run out, or a past-dated alert.
+- **"New bottle? Scan it to update this medication."** Shown on the medication screen after a refill is marked with no refills left (a renewal), and whenever the medication is at runout with 0 refills. The scan uses the normal scan → review → "I have checked these details against my label" flow, but updates the **existing** record (same id, never a second medication). The review screen lists every changed field, old vs new (name, strength, directions, how often, meals, days, quantity, fill date, refills left), and marks the changed sections with an icon + "Changed". The prescriber is not a stored field, so it is not compared. On confirm, the schedule, refill countdown and renewal ladder are recomputed from the new data.
+- **Same as before**: the explicit alternative to rescanning. The patient sees the saved directions and must switch on "The directions on my new label are the same as these"; the statement is recorded with its date (`patientConfirmedUnchangedAt`) along with the new fill details. Until a rescan or that statement, the medication stays flagged (`newBottleReviewPending`) on Today, in the Medications list and on its screen, so old directions are never reused silently after a renewal. Dose reminders keep running on the saved directions meanwhile (stopping them would be the riskier failure).
+
+Refills left is shown under the supply estimate ("2 refills left" / "No refills left — renewal needed", icon + text).
+
 ### AI interpretation
 Default is a rule-based parser that handles common sig phrasing (BID/TID/QID, "every N hours", bedtime, PRN, before/after/with meals). To use an LLM, host a small endpoint and set `LABEL_PROXY_URL` in `project.yml` (contract in `RemoteInterpreter`). Never embed an API key in the app. Labels contain patient names, so sending text off-device needs a privacy review (and a BAA if you are a covered entity).
 
@@ -52,6 +62,6 @@ Default is a rule-based parser that handles common sig phrasing (BID/TID/QID, "e
 The patient **always reviews the parsed result** before saving; unreadable frequencies force a manual choice. This is a reminder tool, not medical advice.
 
 ## Roadmap
-1. ~~Refill alerts~~ — shipped (see [Refill alerts](#refill-alerts)).
+1. ~~Refill alerts~~ — shipped (see [Refill alerts](#refill-alerts)). ~~Renewal ladder + new-bottle rescan~~ — built on `feature/renewal-ladder` (see [Renewal ladder](#renewal-ladder-and-new-bottle-rescan)).
 2. Missed-dose follow-up nags, caregiver notifications.
 3. App icon, onboarding, localization, HealthKit/Medications integration.

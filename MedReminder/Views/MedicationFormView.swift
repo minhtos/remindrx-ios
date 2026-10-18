@@ -1,11 +1,23 @@
 import SwiftUI
 
+/// Refill actions on the medication detail (edit) screen.
+struct RefillActions {
+    var offersNewBottleScan: Bool
+    var onMarkRefilled: () -> Void
+    var onScanNewBottle: () -> Void
+    var onSameAsBefore: () -> Void
+}
+
 /// Review/edit form. Used after scanning (the patient must confirm what the AI read) and for editing.
 struct MedicationFormView: View {
     @Binding var draft: MedicationDraft
     let others: [MedicationSpec]
     let rawText: String?
     let title: String
+    /// Rescan of a new bottle: how the draft differs from the saved record (nil when not comparing).
+    var changes: [DraftChange]? = nil
+    /// Medication detail only.
+    var refill: RefillActions? = nil
     let onCancel: () -> Void
     let onSave: () -> Void
 
@@ -31,6 +43,23 @@ struct MedicationFormView: View {
                     .foregroundStyle(Theme.Palette.inkMuted)
             }
 
+            if let changes { changesSection(changes) }
+
+            if let refill, refill.offersNewBottleScan {
+                Section {
+                    Label("New bottle? Scan it to update this medication.", systemImage: "doc.text.viewfinder")
+                        .font(Theme.Font.title)
+                        .foregroundStyle(Theme.Palette.ink)
+                    Text("No refills were left on this prescription, so the new bottle comes from a renewal, and a renewal can change the directions. Scan it, or tell us the directions are the same as before.")
+                        .font(Theme.Font.body)
+                        .foregroundStyle(Theme.Palette.inkMuted)
+                    Button("Scan new bottle", action: refill.onScanNewBottle)
+                        .buttonStyle(PrimaryButtonStyle())
+                    Button("Same as before", action: refill.onSameAsBefore)
+                        .buttonStyle(SecondaryButtonStyle())
+                }
+            }
+
             if draft.frequencyUnreadable && draft.frequency == nil {
                 Section {
                     Label("We could not read how often to take this. For your safety, we will not guess. Choose how often from your label or your pharmacist's instructions.",
@@ -40,9 +69,11 @@ struct MedicationFormView: View {
                 }
             }
 
-            Section("Medication") {
+            Section {
                 TextField("Name", text: $draft.name)
                 TextField("Strength (e.g. 500 mg)", text: $draft.strength)
+            } header: {
+                header("Medication", [.name, .strength])
             }
 
             Section {
@@ -65,13 +96,13 @@ struct MedicationFormView: View {
                     }
                 }
             } header: {
-                Text("How often")
+                header("How often", [.frequency, .relation, .instructions])
             } footer: {
                 if draft.frequency == nil { Text("Required. Reminders are set only after you choose.") }
             }
 
             if let frequency = draft.frequency, frequency != .asNeeded {
-                Section("Days") { weekdayChips }
+                Section { weekdayChips } header: { header("Days", [.weekdays]) }
 
                 Section {
                     Toggle("Set times manually", isOn: $manualTimes)
@@ -102,12 +133,22 @@ struct MedicationFormView: View {
                         Button("Add fill date") { draft.fillDate = Calendar.current.startOfDay(for: .now) }
                             .frame(minHeight: Theme.Size.touchMin)
                     }
-                    RefillStatusView(status: RefillPlanner.status(supply, now: .now))
+                    LabeledContent("Refills left") {
+                        TextField("Not set", value: $draft.refillsRemaining, format: .number)
+                            .keyboardType(.numberPad)
+                            .multilineTextAlignment(.trailing)
+                    }
+                    RefillStatusView(status: RefillPlanner.status(supply, now: .now),
+                                     refillsRemaining: draft.refillsRemaining)
+                    if let refill {
+                        Button("Mark refilled", action: refill.onMarkRefilled)
+                            .frame(minHeight: Theme.Size.touchMin)
+                    }
                 } header: {
-                    Text("Supply")
+                    header("Supply", [.quantity, .fillDate, .refillsRemaining])
                 } footer: {
                     if supply.frequency != .asNeeded {
-                        Text("Estimated from the quantity and your schedule, counting whole days only. Refill alerts come 7 and 5 days before you run out. This is a reminder, not medical advice.")
+                        Text("Estimated from the quantity and your schedule, counting whole days only. Refill alerts come 7 and 5 days before you run out. With no refills left, a renewal reminder also comes 10 days before (about a 30-day supply) or 14 days before (about a 90-day supply). This is a reminder, not medical advice.")
                     }
                 }
             }
@@ -146,6 +187,47 @@ struct MedicationFormView: View {
         }
         .onChange(of: draft.frequency) { _, _ in resetManual() }
         .onChange(of: draft.relation) { _, _ in resetManual() }
+    }
+
+    // MARK: Rescan changes
+
+    private func changesSection(_ changes: [DraftChange]) -> some View {
+        Section {
+            if changes.isEmpty {
+                Label("Nothing here differs from your saved record. Still check every field against the new label.",
+                      systemImage: "checkmark.circle")
+                    .font(Theme.Font.body)
+                    .foregroundStyle(Theme.Palette.inkMuted)
+            }
+            ForEach(changes) { change in
+                VStack(alignment: .leading, spacing: Theme.Space.xs) {
+                    Label("\(change.field.label) changed", systemImage: "arrow.triangle.2.circlepath")
+                        .font(Theme.Font.title)
+                        .foregroundStyle(Theme.Palette.warning)
+                    Text("Was: \(change.old)").font(Theme.Font.caption).foregroundStyle(Theme.Palette.inkMuted)
+                    Text("Now: \(change.new)").font(Theme.Font.body).foregroundStyle(Theme.Palette.ink)
+                }
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityElement(children: .combine)
+            }
+        } header: {
+            Text(changes.isEmpty ? "Compared with your saved record"
+                 : "\(changes.count) change\(changes.count == 1 ? "" : "s") from your saved record")
+        } footer: {
+            Text("A renewal can change the directions. Check each change against the new label before you confirm.")
+        }
+    }
+
+    /// Section header that also says "Changed" (icon + text) when a rescan changed one of `fields`.
+    private func header(_ title: String, _ fields: Set<DraftField>) -> some View {
+        HStack(alignment: .firstTextBaseline) {
+            Text(title)
+            if changes?.contains(where: { fields.contains($0.field) }) == true {
+                Spacer()
+                Label("Changed", systemImage: "arrow.triangle.2.circlepath")
+                    .foregroundStyle(Theme.Palette.warning)
+            }
+        }
     }
 
     // MARK: Bindings

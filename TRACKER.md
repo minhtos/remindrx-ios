@@ -7,6 +7,7 @@ Scan a prescription label → on-device OCR → parse frequency (QD/BID/TID/QID,
 
 **v1 limits:** 6 medications, 8 reminder time slots per day.
 **Refill alerts (shipped 2026-10-18, Prompt D):** run-out = fillDate + floor(quantityDispensed / dosesPerDay) days, alerts at run-out −7 and −5 days.
+**Renewal ladder (built 2026-10-18, Prompt G, `feature/renewal-ladder`):** with 0 refills left, an extra "start renewal" alert at run-out −10 days (days of supply ≤ 45, ~30-day script) or −14 days (> 45, ~90-day); −7/−5 stay.
 
 ## Status — what Claude has defined so far
 - [x] Project scaffold: XcodeGen `project.yml`, iOS 17.0, Swift 5.9, bundle `com.minhtos.remindrx` (prefix `com.minhtos`; was placeholder `com.example.medreminder` until Prompt N)
@@ -19,6 +20,7 @@ Scan a prescription label → on-device OCR → parse frequency (QD/BID/TID/QID,
 - [x] Reminders: `NotificationScheduler.swift` — **per slot, not per drug**, rolling 3-day horizon (≤ 24 dose requests) replenished on launch/foreground/edits/dose actions
 - [x] Notification budget (branch `fix/notification-budget`, 2026-10-18): one gate (`NotificationScheduler.commit` + `Models/NotificationBudget.swift`) caps pending requests at **60** (iOS limit 64). Priority: dose reminders + snoozes never evicted (worst case 32) > refill tier (reserved, not built) > missed-dose nudges (max 2 per dose, deferred first). Snooze swaps the slot's pending requests instead of stacking. Worst-case tests in `NotificationBudgetTests`. Source-checked only (Stage L) — CI build/test still owed.
 - [x] Refill alerts (branch `feature/refill-alerts`, 2026-10-18, Prompt D / Roadmap #1): pure `Models/RefillPlanner.swift` — doses/day averaged over scheduled weekdays (times daily n, every N hours = 24/N, bedtime = 1), days of supply **always rounded down** (partial day never counts), runout = fill date + days. Alerts at runout −7 / −5 days (10:00) go through the existing `commit` gate in the refill tier (≤ 12, doses still never evicted); ids `refill-<med id>-7/-5`, rebuilt on every `Rescheduler.run`, so edits/refills replace rather than duplicate. No alerts for PRN, missing quantity/fill date, or already run out; only future alerts when already inside the window. Medications list + edit screen show days left / ran out / what's missing (icon + text). Form gained quantity + fill-date fields. Tests: `RefillPlannerTests`, `RefillSchedulingTests`. Source-checked only (Stage L) — CI build/test still owed.
+- [x] Refills remaining + renewal ladder + rescan-new-bottle (branch `feature/renewal-ladder`, 2026-10-18, Prompt G): `Medication.refillsRemaining` (optional, manual entry in the form — `LabelInterpreter` does not extract a refill count, OCR scope not expanded). "Mark refilled" on the medication screen: patient checks fill date + quantity, refills left −1 (floor 0, nil stays nil), replan replaces alerts. With 0 refills left, `RefillPlanner.renewalAlert` adds one alert at runout −10 (days of supply ≤ 45) or −14 (> 45), additive to −7/−5, id `refill-<med id>-renewal`, refill tier of the same `commit` gate (worst case 32 doses + 12 refills + 6 renewals = 50 ≤ 60); nil or > 0 refills = exactly as before; PRN excluded like refill alerts. Marking refilled with 0 left (a renewal), or being at runout with 0 left, prompts "New bottle? Scan it to update this medication.": rescan goes through the existing scan → review → label-confirmation gate but updates the **existing** record (`AddMedicationView.update` → `Medication.applyRescan`; `Medication(draft:)` stays the only creation site), and the review screen lists changed fields old vs new and marks changed sections (icon + text). **Prescriber is not a modeled field**, so it is not compared; all modeled fields are. Explicit "Same as before" skip records `patientConfirmedUnchangedAt` (date) and requires a toggle; until a rescan or that statement, `newBottleReviewPending` flags the med on Today, the list and its screen (dose reminders keep running on saved directions). Medications list + form show "2 refills left" / "No refills left — renewal needed". Tests: `RenewalLadderTests`, `RenewalSchedulingTests`, `RenewalRecordTests` (27 new; 78 → 105). Source-checked only (Stage L) — CI build/test still owed.
 - [x] UI described: Today (swipe-to-confirm), Medications, Weekly Schedule, Settings
 - [x] Safety rule in README: patient always reviews parsed result before saving; unreadable frequency forces manual choice
 - [x] CI described: `.github/workflows/ios.yml` builds + tests on macOS runner
@@ -37,6 +39,7 @@ Scan a prescription label → on-device OCR → parse frequency (QD/BID/TID/QID,
 ### 2. Lock the safety core with tests (ScheduleEngine + sig parsing)
 ### 3. Real-device end-to-end check (scan → schedule → notify → swipe/snooze)
 ### 4. ~~Build refill alerts~~ — done (2026-10-18, `feature/refill-alerts`)
+### 4b. ~~Renewal ladder + rescan new bottle~~ — built (2026-10-18, `feature/renewal-ladder`, Prompt G); CI run still owed
 ### 5. Demo polish: icon, onboarding, empty states
 
 ---
@@ -97,6 +100,18 @@ Schedule local notifications at runout −7 days and −5 days, show days-remain
 Respect the notification budget, use Theme tokens only, add unit tests for the runout calculation (including quantity not divisible evenly, and a refill that moves the date). This is a reminder, not medical advice — keep that wording in the alert copy.
 ```
 
+### Prompt G — Refills remaining + renewal ladder + rescan new bottle — DONE 2026-10-18 on `feature/renewal-ladder`
+```
+(Summary of the prompt as sent.) Add optional refillsRemaining to Medication (manual entry; populate from the label only if
+LabelInterpreter already extracts it — do not expand OCR scope). "Mark refilled": decrement (floor 0), update fill date/quantity
+via the existing refill flow, replace alerts. When refillsRemaining == 0: daysSupply <= 45 -> renewal alert at runout -10,
+> 45 -> runout -14; additive to -7/-5; refill tier of the budget gate; stable id refill-<id>-renewal; nil or > 0 = as today;
+PRN excluded. Rescan new bottle: prompt "New bottle? Scan it to update this medication." after a 0-refill refill and at runout
+with 0 refills; update the EXISTING record through the confirm-every-read review, highlighting changed fields; explicit
+"Same as before" skip that records the patient's assertion with a date. UI: "2 refills left" / "No refills left — renewal needed".
+Tests for all of the above, budget worst case <= 60; keep all 78 existing tests.
+```
+
 ### Prompt E — Demo polish (last)
 ```
 Polish MedReminder for a demo, no new medical logic:
@@ -126,3 +141,4 @@ Run the build + tests after the rename and report the result.
 - 2026-10-17: Project started with Claude from Minh's original prompt. Scaffold/README/DESIGN shared with Pengu; tracking started. Status: defined, not yet verified building.
 - 2026-10-17: Prompt N rename on branch `rename/remindrx` (see Status). Display name RemindRx, bundle `com.minhtos.remindrx`, subtitle "Scan labels, never miss a dose" recorded (store metadata only). Stage L passes; CI not yet run.
 - 2026-10-18: Prompt D refill alerts on branch `feature/refill-alerts` (see Status). Stage L only; CI build/test still owed.
+- 2026-10-18: Prompt G refills remaining + renewal ladder + rescan new bottle on branch `feature/renewal-ladder` (see Status). Prescriber is not a modeled field (not compared on rescan). Stage L only; CI build/test still owed.

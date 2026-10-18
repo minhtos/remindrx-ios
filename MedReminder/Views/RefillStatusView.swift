@@ -1,15 +1,33 @@
 import SwiftUI
 
-/// Days of supply left for one medication. State is carried by icon + text, never color alone.
+/// Days of supply left for one medication, and refills left when known. State is carried by icon + text,
+/// never color alone.
 struct RefillStatusView: View {
     let status: RefillStatus
+    var refillsRemaining: Int? = nil
     var font: Font = Theme.Font.body
 
     var body: some View {
-        Label(text, systemImage: icon)
-            .font(font)
-            .foregroundStyle(needsAttention ? Theme.Palette.warning : Theme.Palette.inkMuted)
-            .fixedSize(horizontal: false, vertical: true)
+        VStack(alignment: .leading, spacing: Theme.Space.xs) {
+            Label(text, systemImage: icon)
+                .foregroundStyle(needsAttention ? Theme.Palette.warning : Theme.Palette.inkMuted)
+            if let refillsRemaining {
+                Label(Self.refillsText(refillsRemaining),
+                      systemImage: refillsRemaining == 0 ? "exclamationmark.circle" : "arrow.clockwise")
+                    .foregroundStyle(refillsRemaining == 0 ? Theme.Palette.warning : Theme.Palette.inkMuted)
+            }
+        }
+        .font(font)
+        .fixedSize(horizontal: false, vertical: true)
+    }
+
+    /// "2 refills left", "1 refill left", or the renewal state when none are left.
+    static func refillsText(_ refills: Int) -> String {
+        switch refills {
+        case ...0: "No refills left — renewal needed"
+        case 1: "1 refill left"
+        default: "\(refills) refills left"
+        }
     }
 
     private var needsAttention: Bool {
@@ -37,7 +55,7 @@ struct RefillStatusView: View {
         case .ranOut(let runout):
             "Ran out around \(Self.day(runout)). After you refill, update the quantity and fill date."
         case .asNeeded:
-            "As-needed medications don't get refill alerts, because how much you use varies."
+            "As-needed medications don't get refill or renewal alerts, because how much you use varies."
         case .needsDetails(true, true):
             "Add the quantity dispensed and the fill date to get refill alerts."
         case .needsDetails(true, false):
