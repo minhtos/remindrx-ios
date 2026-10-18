@@ -471,10 +471,30 @@ INVARIANTS = [
     ('review form Save is the only save trigger', f'{APP}/Views/AddMedicationView.swift', r'onSave: save\)'),
     ('Save disabled until the reviewed draft validates', f'{APP}/Views/MedicationFormView.swift',
      r'Button\("Save", action: onSave\)\.disabled\(!canSave\)'),
-    # Parser level only: MedicationDraft(parsed:) then defaults nil to once daily (IMPORT.md finding F3).
+    # IMPORT.md finding F3 (fixed): an unreadable frequency stays nil all the way to the review form,
+    # where the patient must choose one; nothing defaults it to once daily.
     ('parser leaves an unreadable frequency nil', f'{APP}/Services/LabelInterpreter.swift',
      r'var frequency: Frequency\?\s+// nil = could not tell'),
+    ('remote reader rejects out-of-range frequencies (no clamping)', f'{APP}/Services/LabelInterpreter.swift',
+     r'parsed\.frequency = Self\.frequency\(from: r\.frequency\)'),
+    ('draft frequency is optional (never defaulted)', f'{APP}/Models/Models.swift',
+     r'var frequency: Frequency\?\s+// nil = not chosen yet'),
+    ('scanned draft keeps an unreadable frequency nil', f'{APP}/Models/Models.swift',
+     r'frequency = parsed\.frequency\.flatMap \{ \$0\.isInRange \? \$0 : nil \}'),
+    ('scanned draft requires explicit label confirmation', f'{APP}/Models/Models.swift',
+     r'needsLabelConfirmation = true'),
+    ('Medication(draft:) fails unless the draft is ready to save', f'{APP}/Models/Models.swift',
+     r'init\?\(draft: MedicationDraft\) \{\s+guard draft\.isReadyToSave'),
+    ('save() aborts when no Medication was created', f'{APP}/Views/AddMedicationView.swift',
+     r'guard let draft, Self\.insert\(draft, into: context\) != nil else \{ return \}'),
+    ('review form shows the unreadable-frequency notice', f'{APP}/Views/MedicationFormView.swift',
+     r'We could not read how often to take this\. For your safety, we will not guess\.'),
+    ('review form has the label-confirmation toggle', f'{APP}/Views/MedicationFormView.swift',
+     r'Toggle\("I have checked these details against my label", isOn: \$draft\.confirmedAgainstLabel\)'),
 ]
+
+# Frequency fallbacks that would turn "unknown" into a schedule. Must not appear in app code.
+FREQUENCY_GUESSES = re.compile(r'\?\?\s*\.(?:timesDaily|everyHours|bedtime)\b|var frequency: Frequency = ')
 
 
 def check_invariants(root, rep):
@@ -489,8 +509,12 @@ def check_invariants(root, rep):
     creators = [f'{rel}:{line_of(src, m.start())}' for rel, src in files.items()
                 if rel.startswith(APP + '/') for m in re.finditer(r'\bMedication\(draft:', src)]
     ok = len(creators) == 1 and creators[0].startswith(f'{APP}/Views/AddMedicationView.swift')
-    rep.add('PASS' if ok else 'FAIL', 'invariant: exactly one Medication(draft:) creation site, inside AddMedicationView.save()',
+    rep.add('PASS' if ok else 'FAIL', 'invariant: exactly one Medication(draft:) creation site, inside AddMedicationView.swift',
             ', '.join(creators) or 'none found')
+    guesses = [f'{rel}:{line_of(code, m.start())}' for rel, src in files.items() if rel.startswith(APP + '/')
+               for code in [strip_swift(src)[0]] for m in FREQUENCY_GUESSES.finditer(code)]
+    rep.add('FAIL' if guesses else 'PASS', 'invariant: no default/fallback frequency in app code',
+            ', '.join(guesses) or 'no "?? .timesDaily"-style fallbacks or defaulted frequency properties')
 
 
 def _front_matter(text):

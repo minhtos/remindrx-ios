@@ -85,7 +85,7 @@ struct EditMedicationView: View {
                 title: "Edit medication",
                 onCancel: { dismiss() },
                 onSave: {
-                    medication.apply(draft)
+                    guard medication.apply(draft) else { return }
                     try? context.save()
                     Task { await Rescheduler.run(context) }
                     dismiss()

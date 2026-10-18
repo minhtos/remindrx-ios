@@ -93,6 +93,16 @@ enum Frequency: Hashable, RawRepresentable, Codable {
         }
     }
 
+    /// Whether the count is one the schedule can honour as written. Out-of-range values are
+    /// rejected (never clamped to something the label did not say).
+    var isInRange: Bool {
+        switch self {
+        case .timesDaily(let n): (1...ScheduleLimits.maxSlotsPerDay).contains(n)
+        case .everyHours(let h): (3...24).contains(h)
+        case .bedtime, .asNeeded: true
+        }
+    }
+
     static func make(_ kind: FrequencyKind, value: Int) -> Frequency {
         switch kind {
         case .timesDaily: .timesDaily(min(max(value, 1), ScheduleLimits.maxSlotsPerDay))
@@ -146,25 +156,33 @@ final class Medication {
     var quantityDispensed: Int?
     var fillDate: Date?
 
-    init(draft: MedicationDraft) {
+    /// Nil unless the draft is ready to save: a frequency the patient chose or confirmed,
+    /// and, for a scanned label, an explicit "checked against my label" confirmation.
+    init?(draft: MedicationDraft) {
+        guard draft.isReadyToSave, let frequency = draft.frequency else { return nil }
         id = UUID()
         name = ""; strength = ""; instructions = ""
-        frequency = .timesDaily(1); mealRelation = .none
+        self.frequency = frequency; mealRelation = .none
         weekdays = []; customMinutes = []
         isActive = true; createdAt = .now
         apply(draft)
     }
 
-    func apply(_ d: MedicationDraft) {
+    /// Copies a reviewed draft onto this medication. Changes nothing (and returns false)
+    /// unless the draft is ready to save.
+    @discardableResult
+    func apply(_ d: MedicationDraft) -> Bool {
+        guard d.isReadyToSave, let frequency = d.frequency else { return false }
         name = d.name.trimmingCharacters(in: .whitespacesAndNewlines)
         strength = d.strength.trimmingCharacters(in: .whitespacesAndNewlines)
         instructions = d.instructions
-        frequency = d.frequency
+        self.frequency = frequency
         mealRelation = d.relation
         weekdays = d.weekdays.sorted()
         customMinutes = d.customMinutes
         quantityDispensed = d.quantity
         fillDate = d.fillDate
+        return true
     }
 
     var displayName: String { strength.isEmpty ? name : "\(name) \(strength)" }
@@ -200,12 +218,17 @@ struct MedicationDraft: Hashable {
     var name = ""
     var strength = ""
     var instructions = ""
-    var frequency: Frequency = .timesDaily(1)
+    var frequency: Frequency?           // nil = not chosen yet; never defaulted or guessed
     var relation: MealRelation = .none
     var weekdays: Set<Int> = Set(1...7)
     var customMinutes: [Int] = []
     var quantity: Int?
     var fillDate: Date?
+    /// The label was read but how often to take it could not be determined.
+    var frequencyUnreadable = false
+    /// Came from a label scan, so the patient must confirm it before it counts.
+    var needsLabelConfirmation = false
+    var confirmedAgainstLabel = false
 
     init() {}
 
@@ -213,7 +236,9 @@ struct MedicationDraft: Hashable {
         name = parsed.name
         strength = parsed.strength
         instructions = parsed.instructions
-        frequency = parsed.frequency ?? .timesDaily(1)
+        frequency = parsed.frequency.flatMap { $0.isInRange ? $0 : nil }
+        frequencyUnreadable = frequency == nil
+        needsLabelConfirmation = true
         relation = parsed.relation
         quantity = parsed.quantity
         fillDate = parsed.fillDate
@@ -221,13 +246,26 @@ struct MedicationDraft: Hashable {
 
     init(medication m: Medication) {
         name = m.name; strength = m.strength; instructions = m.instructions
-        frequency = m.frequency; relation = m.mealRelation
+        frequency = m.frequency.isInRange ? m.frequency : nil
+        frequencyUnreadable = frequency == nil
+        relation = m.mealRelation
         weekdays = Set(m.weekdays); customMinutes = m.customMinutes
         quantity = m.quantityDispensed; fillDate = m.fillDate
     }
 
-    func spec(id: UUID = UUID()) -> MedicationSpec {
-        MedicationSpec(id: id, frequency: frequency, relation: relation,
-                       weekdays: weekdays, customMinutes: customMinutes)
+    /// Everything that does not depend on other medications: a name, a frequency the patient
+    /// chose or confirmed, at least one day (unless as needed), and label confirmation for scans.
+    var isReadyToSave: Bool {
+        guard let frequency, frequency.isInRange,
+              !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
+        if frequency != .asNeeded && weekdays.isEmpty { return false }
+        return !needsLabelConfirmation || confirmedAgainstLabel
+    }
+
+    /// Nil until a frequency has been chosen: nothing can be scheduled from an unknown frequency.
+    func spec(id: UUID = UUID()) -> MedicationSpec? {
+        guard let frequency else { return nil }
+        return MedicationSpec(id: id, frequency: frequency, relation: relation,
+                              weekdays: weekdays, customMinutes: customMinutes)
     }
 }
