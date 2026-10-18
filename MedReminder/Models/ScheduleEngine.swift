@@ -46,7 +46,7 @@ enum ScheduleError: LocalizedError, Equatable {
     var errorDescription: String? {
         switch self {
         case .tooManyMedications:
-            "MedReminder supports up to \(ScheduleLimits.maxMedications) medications."
+            "RemindRx supports up to \(ScheduleLimits.maxMedications) medications."
         case .tooManySlots(let n):
             "This would create \(n) reminder times in one day. The limit is \(ScheduleLimits.maxSlotsPerDay). Choose matching times for some medications."
         }

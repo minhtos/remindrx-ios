@@ -24,6 +24,14 @@ RemindRX project). Formal App Store Connect + USPTO check is owed before
 launch/public branding. For building and portfolio purposes, proceed under
 RemindRx.
 
+**Identity (decided by Minh, Prompt N, branch `rename/remindrx`):** display name
+RemindRx; bundle ID `com.minhtos.remindrx` (`bundleIdPrefix: com.minhtos`);
+App Store subtitle "Scan labels, never miss a dose" (30 chars, store metadata
+only — not in source). Internal names deliberately left as `MedReminder`:
+source dirs `MedReminder/` + `MedReminderTests/`, targets + scheme (CI builds
+`-scheme MedReminder`), `MedReminderApp`, `@testable import MedReminder`,
+`Config/MedReminder.entitlements`.
+
 ## IMPORTANT: the full Swift source is NOT here
 The only project materials available right now are these seeded docs:
 `README.md` (architecture, originally README-2.md from Claude chat),
@@ -47,5 +55,4 @@ once the repo exists — never a claimed local build.
    is done).
 2. `gh auth login` on this VM (his click) — needed for repo creation/push via
    the `/new-project` workflow.
-3. His chosen bundle-ID prefix (Apple Developer account) to replace
-   `com.example.remindrx` before signing.
+3. ~~His chosen bundle-ID prefix~~ — done: `com.minhtos.remindrx`.

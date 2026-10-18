@@ -1,6 +1,6 @@
 ---
 version: alpha
-name: MedReminder
+name: RemindRx
 description: A calm, high-legibility medication companion. Reference brand is Apple (quiet chrome, one blue accent, SF type, large touch targets). Status colors exist only because dose state (taken / due / overdue) is safety-critical and must not rely on a single hue.
 
 colors:

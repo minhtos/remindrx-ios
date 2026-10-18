@@ -16,3 +16,4 @@ Config/MedReminder.entitlements
 .work/
 *.heic
 LabelPhotos/
+__pycache__/

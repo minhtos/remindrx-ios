@@ -1,6 +1,6 @@
-name: MedReminder
+name: RemindRx
 options:
-  bundleIdPrefix: com.example
+  bundleIdPrefix: com.minhtos
   deploymentTarget:
     iOS: "17.0"
 settings:
@@ -15,10 +15,10 @@ targets:
     info:
       path: Config/Info.plist
       properties:
-        CFBundleDisplayName: MedReminder
+        CFBundleDisplayName: RemindRx
         UILaunchScreen: {}
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
-        NSCameraUsageDescription: MedReminder uses the camera to read your prescription labels.
+        NSCameraUsageDescription: RemindRx uses the camera to read your prescription labels.
         LabelProxyURL: $(LABEL_PROXY_URL)
     entitlements:
       path: Config/MedReminder.entitlements
@@ -26,7 +26,7 @@ targets:
         com.apple.developer.usernotifications.time-sensitive: true
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.example.medreminder
+        PRODUCT_BUNDLE_IDENTIFIER: com.minhtos.remindrx
         TARGETED_DEVICE_FAMILY: "1"
   MedReminderTests:
     type: bundle.unit-test

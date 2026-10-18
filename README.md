@@ -1,4 +1,4 @@
-# MedReminder (iOS)
+# RemindRx (iOS)
 
 Scan a prescription label → on-device OCR → parse frequency + meal timing → weekly reminder schedule → swipe to confirm each dose, with snooze.
 
@@ -7,8 +7,8 @@ Scan a prescription label → on-device OCR → parse frequency + meal timing �
 ## Build (requires a Mac, Xcode 15+)
 ```bash
 brew install xcodegen
-xcodegen generate        # creates MedReminder.xcodeproj from project.yml
-open MedReminder.xcodeproj
+xcodegen generate        # creates RemindRx.xcodeproj from project.yml
+open RemindRx.xcodeproj
 ```
 Set your signing team, bundle id (`project.yml`), then run on a **real device** (the simulator has no camera; use "Choose a photo" there). `.github/workflows/ios.yml` builds and runs tests on a macOS runner, so you can check changes without a local Mac.
 
