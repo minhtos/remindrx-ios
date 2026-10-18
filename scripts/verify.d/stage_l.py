@@ -460,12 +460,17 @@ INVARIANTS = [
      r'n > ScheduleLimits\.maxSlotsPerDay \{ throw ScheduleError\.tooManySlots'),
     ('add-medication UI blocks at the cap', f'{APP}/Views/AddMedicationView.swift',
      r'meds\.count >= ScheduleLimits\.maxMedications'),
-    ('iOS pending cap = 64', f'{APP}/Services/NotificationScheduler.swift', r'static let pendingLimit = 64\b'),
-    ('snooze reserve = 8', f'{APP}/Services/NotificationScheduler.swift', r'static let snoozeReserve = 8\b'),
-    ('notification identifier is per slot (weekday-minute), not per drug', f'{APP}/Services/NotificationScheduler.swift',
-     r'let id = "\\\(Self\.slotPrefix\)\\\(weekday \?\? 0\)-\\\(slot\.minute\)"'),
-    ('follow-up budget = 64 - slots - snooze reserve', f'{APP}/Services/NotificationScheduler.swift',
-     r'Self\.pendingLimit - slotRequests - Self\.snoozeReserve'),
+    # Notification budget (fix/notification-budget): replaces the old 56 slots + 8 snooze reserve scheme.
+    ('iOS pending limit = 64', f'{APP}/Models/NotificationBudget.swift', r'static let systemLimit = 64\b'),
+    ('internal pending cap = 60', f'{APP}/Models/NotificationBudget.swift', r'static let cap = 60\b'),
+    ('dose reminder horizon = 3 days', f'{APP}/Models/NotificationBudget.swift', r'static let horizonDays = 3\b'),
+    ('max 2 missed-dose nudges per dose', f'{APP}/Models/NotificationBudget.swift', r'static let maxNudgesPerDose = 2\b'),
+    ('priority tiers: dose > refill > follow-up', f'{APP}/Models/NotificationBudget.swift',
+     r'case dose = 0\b[^\n]*\n\s*case refill = 1\b[^\n]*\n\s*case followUp = 2\b'),
+    ('notification identifier is per slot (day-minute), not per drug', f'{APP}/Models/NotificationBudget.swift',
+     r'id: "\\\(Reminder\.slotPrefix\)\\\(key\)-\\\(slot\.minute\)"'),
+    ('every add goes through the budget gate', f'{APP}/Services/NotificationScheduler.swift',
+     r'let kept = NotificationBudget\.admit\('),
     ('scan result goes to the review form (draft only, no insert)', f'{APP}/Views/AddMedicationView.swift',
      r'draft = MedicationDraft\(parsed: parsed\)'),
     ('review form Save is the only save trigger', f'{APP}/Views/AddMedicationView.swift', r'onSave: save\)'),
@@ -511,6 +516,15 @@ def check_invariants(root, rep):
     ok = len(creators) == 1 and creators[0].startswith(f'{APP}/Views/AddMedicationView.swift')
     rep.add('PASS' if ok else 'FAIL', 'invariant: exactly one Medication(draft:) creation site, inside AddMedicationView.swift',
             ', '.join(creators) or 'none found')
+    # Notification budget: one path to UNUserNotificationCenter. Requests are built in one place, and only
+    # NotificationScheduler.swift adds them (the budget gate, plus the system adapter it calls).
+    sched = f'{APP}/Services/NotificationScheduler.swift'
+    builds, adds = ([f'{rel}:{line_of(code, m.start())}' for rel, src in files.items() if rel.startswith(APP + '/')
+                     for code in [strip_swift(src)[0]] for m in re.finditer(rx, code)]
+                    for rx in (r'\bUNNotificationRequest\(', r'\.add\('))
+    ok = len(builds) == 1 and all(s.startswith(sched + ':') for s in builds + adds)
+    rep.add('PASS' if ok else 'FAIL', 'invariant: notification requests are built and added only in NotificationScheduler.swift',
+            f'built: {", ".join(builds) or "none"}; added: {", ".join(adds) or "none"}')
     guesses = [f'{rel}:{line_of(code, m.start())}' for rel, src in files.items() if rel.startswith(APP + '/')
                for code in [strip_swift(src)[0]] for m in FREQUENCY_GUESSES.finditer(code)]
     rep.add('FAIL' if guesses else 'PASS', 'invariant: no default/fallback frequency in app code',

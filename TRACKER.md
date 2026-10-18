@@ -16,7 +16,8 @@ Scan a prescription label → on-device OCR → parse frequency (QD/BID/TID/QID,
 - [x] Scheduling core (pure): `Models/ScheduleEngine.swift` — frequency + meal relation + routine → slots; merges meds sharing a time
 - [x] Persistence: `Models/Models.swift` — SwiftData `Medication`, `DoseEvent`; already stores `quantityDispensed` + `fillDate` for refills
 - [x] Label reading: `TextRecognizer.swift` + `LabelInterpreter.swift` — VisionKit/Vision on-device, `RuleBasedInterpreter`, optional `RemoteInterpreter` via proxy (no API key in app)
-- [x] Reminders: `NotificationScheduler.swift` — **per slot, not per drug** (stays under iOS 64-pending limit: ≤56/week + 8 snooze buffer)
+- [x] Reminders: `NotificationScheduler.swift` — **per slot, not per drug**, rolling 3-day horizon (≤ 24 dose requests) replenished on launch/foreground/edits/dose actions
+- [x] Notification budget (branch `fix/notification-budget`, 2026-10-18): one gate (`NotificationScheduler.commit` + `Models/NotificationBudget.swift`) caps pending requests at **60** (iOS limit 64). Priority: dose reminders + snoozes never evicted (worst case 32) > refill tier (reserved, not built) > missed-dose nudges (max 2 per dose, deferred first). Snooze swaps the slot's pending requests instead of stacking. Worst-case tests in `NotificationBudgetTests`. Source-checked only (Stage L) — CI build/test still owed.
 - [x] UI described: Today (swipe-to-confirm), Medications, Weekly Schedule, Settings
 - [x] Safety rule in README: patient always reviews parsed result before saving; unreadable frequency forces manual choice
 - [x] CI described: `.github/workflows/ios.yml` builds + tests on macOS runner
