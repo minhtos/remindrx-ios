@@ -1,7 +1,7 @@
 # Pristine import of tmm.zip (sha256 b81c7872d7104b3c0eae16deb2168d22cd115485f11c7c8625f5d720773c2fa2),
 # imported 2026-10-17. Hashes come from the zip members. Every listed path must exist.
 # A deliberate change to a listed file updates its line here in the same change, so review sees it.
-8c66725bc55bcf5d3355572f579009965348dddc0cb7a201a602dfcc30f021e6  .github/workflows/ios.yml
+4be03c0f8e438ec118419ffc1e595d28714a887b1665e7a7232a103e90f796b7  .github/workflows/ios.yml
 023cebad014c7ae9f0cef0a07c796acbfc1b3afbfb2f1b261bc9a641dc1fcb2e  .gitignore
 f59104ee9bdb07cd601332a459a36e0d76e93c068cd0826a7456a99f71fc7dac  DESIGN.md
 d1546ced9c2db557c3390a610939367d4e6c136291a9000473614eddc315c19a  MedReminder/App/MedReminderApp.swift
