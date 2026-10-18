@@ -264,6 +264,10 @@ enum Rescheduler {
     static func run(_ context: ModelContext) async {
         let descriptor = FetchDescriptor<Medication>(predicate: #Predicate { $0.isActive })
         let meds = (try? context.fetch(descriptor)) ?? []
+        let meals = MealTimes.current
+        // Special-timing re-review: a rule-driven time change becomes an in-app prompt (no notification), and
+        // the specs below keep the confirmed rule's times until the patient decides.
+        if meds.map({ $0.reconcileTiming(meals: meals) }).contains(true) { try? context.save() }
 
         let today = Calendar.current.startOfDay(for: .now)
         // From yesterday: an as-needed dose late last night can still set today's "next dose OK" time.
@@ -276,7 +280,7 @@ enum Rescheduler {
         await NotificationScheduler.shared.reschedule(
             specs: meds.map(\.spec),
             names: Dictionary(uniqueKeysWithValues: meds.map { ($0.id, $0.displayName) }),
-            meals: .current,
+            meals: meals,
             followUps: .current,
             resolved: resolved,
             refills: meds.map(\.refillSupply),

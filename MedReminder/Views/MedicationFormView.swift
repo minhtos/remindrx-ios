@@ -18,6 +18,8 @@ struct MedicationFormView: View {
     var changes: [DraftChange]? = nil
     /// Medication detail only.
     var refill: RefillActions? = nil
+    /// Medication detail only: a special-timing change waiting for the patient.
+    var timingReview: TimingReviewActions? = nil
     let onCancel: () -> Void
     let onSave: () -> Void
 
@@ -52,6 +54,16 @@ struct MedicationFormView: View {
             }
 
             if let changes { changesSection(changes) }
+
+            if let timingReview {
+                Section {
+                    TimingReviewSummary(proposal: timingReview.proposal)
+                    Button("Use the suggested times", action: timingReview.onConfirm)
+                        .buttonStyle(SecondaryButtonStyle())
+                    Button("Keep my current times", action: timingReview.onKeep)
+                        .buttonStyle(SecondaryButtonStyle())
+                }
+            }
 
             if let refill, refill.offersNewBottleScan {
                 Section {
