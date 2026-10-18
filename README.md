@@ -21,7 +21,8 @@ Set your signing team, bundle id (`project.yml`), then run on a **real device** 
 | Refill sync (pure) | `Models/SyncPlanner.swift` | one pickup date for every scheduled medication: per-medication gap, pharmacy short-fill size, pharmacist summary, alert anchor |
 | Label reading | `Services/TextRecognizer.swift`, `LabelInterpreter.swift` | VisionKit scanner + Vision OCR (on-device) → `RuleBasedInterpreter`; optional `RemoteInterpreter` (LLM via your proxy) |
 | Reminders | `Services/NotificationScheduler.swift`, `Models/NotificationBudget.swift` | one notification per slot over a rolling 3-day horizon, snooze action, missed-dose nudges, refill alerts; one budget gate (≤ 60 pending) |
-| UI | `Views/`, `Design/Theme.swift`, `DESIGN.md` | Today (swipe to confirm), Medications (with days of supply and refills left; Mark refilled, new-bottle rescan), Weekly schedule, Refill sync, Settings |
+| UI | `Views/`, `Design/Theme.swift`, `DESIGN.md` | Today (swipe to confirm), Medications (with days of supply and refills left; Mark refilled, new-bottle rescan), Weekly schedule, Refill sync, Settings; first-run onboarding and empty states (see [Demo polish](#demo-polish-icon-onboarding-empty-states)) |
+| App icon | `scripts/make_appicon.py` → `Assets.xcassets/AppIcon.appiconset/` | generated, not hand-drawn; rerun the script to rebuild it |
 
 ### Why notifications are per slot
 iOS keeps only 64 pending local notifications and silently drops the furthest-out ones beyond that. 6 drugs × 8 times × 7 days would be 336, so reminders are per *time slot* (≤ 8/day). That is also why the cap is 8 slots/day.
@@ -76,7 +77,14 @@ Default is a rule-based parser that handles common sig phrasing (BID/TID/QID, "e
 ### Safety
 The patient **always reviews the parsed result** before saving; unreadable frequencies force a manual choice. This is a reminder tool, not medical advice.
 
+### Demo polish: icon, onboarding, empty states
+No medical or scheduling logic changed here.
+
+- **App icon.** `python3 -I scripts/make_appicon.py` renders `MedReminder/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png` (stdlib only: zlib + struct PNG writer, no Pillow). The art is a capsule pill tilted 45°, centered on a full-bleed white square (iOS applies the rounded mask): `primary` #0066cc fill, a white split band across the middle, and a thin darker-blue rim (#00509f, a shade of `primary`). Light values only, since an icon ships one appearance. No text, no gradient. The single 1024 image is the modern Xcode (14+) single-size icon set. XcodeGen picks up `Assets.xcassets` because the target's sources are the whole `MedReminder/` folder.
+- **First-run onboarding** (`Views/OnboardingView.swift`, `Models/Onboarding.swift`). Up to three pages, shown once as a full-screen cover: what RemindRx does (scan → read on the iPhone → dose schedule with reminders), why it asks for the camera and notifications, and the safety promise: "You always review the label before saving". **Skip** on the first two pages, **Continue** / **Get started** at the bottom. Finishing or skipping sets `onboarding.completed` (`@AppStorage`), so it never shows again. Onboarding explains permissions but never requests them: the camera prompt comes from iOS the first time the patient taps **Scan label** (`AddMedicationView` → `DocumentCamera`), and the notification prompt comes from `RootView` as before, but on first run only after onboarding closes (it was at launch, which put the system alert on top of the explanation). Existing installs see onboarding once after updating.
+- **Empty states** (`Views/EmptyStateView.swift`). Today and Medications with no medications show an icon, a title, one sentence and a single **Scan a label** button that opens the existing Add medication flow. Today with medications but no reminders today (weekday-only or as-needed medications) shows a calendar card: "Nothing scheduled today", pointing to Weekly schedule. Theme tokens and text styles only, icon + text throughout, VoiceOver hints on the buttons.
+
 ## Roadmap
 1. ~~Refill alerts~~ — shipped (see [Refill alerts](#refill-alerts)). ~~Renewal ladder + new-bottle rescan~~ — built on `feature/renewal-ladder` (see [Renewal ladder](#renewal-ladder-and-new-bottle-rescan)). ~~Refill sync~~ — built on `feature/refillsync`, stacked on `feature/renewal-ladder` (see [Refill sync](#refill-sync)).
 2. Missed-dose follow-up nags, caregiver notifications.
-3. App icon, onboarding, localization, HealthKit/Medications integration.
+3. ~~App icon, onboarding~~ — built on `feature/demo-polish` (see [Demo polish](#demo-polish-icon-onboarding-empty-states)). Localization, HealthKit/Medications integration.

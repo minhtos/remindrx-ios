@@ -11,34 +11,18 @@ struct MedicationsView: View {
 
     var body: some View {
         NavigationStack {
-            List {
-                Section {
-                    ForEach(active) { med in
-                        Button { editing = med } label: {
-                            VStack(alignment: .leading, spacing: Theme.Space.xs) {
-                                Text(med.displayName).font(Theme.Font.title).foregroundStyle(Theme.Palette.ink)
-                                Text(detail(med)).font(Theme.Font.caption).foregroundStyle(Theme.Palette.inkMuted)
-                                RefillStatusView(status: RefillPlanner.status(med.refillSupply, now: .now),
-                                                 refillsRemaining: med.refillsRemaining, font: Theme.Font.caption)
-                                if med.newBottleReviewPending {
-                                    Label("New bottle: scan it or confirm the directions", systemImage: "doc.text.viewfinder")
-                                        .font(Theme.Font.caption)
-                                        .foregroundStyle(Theme.Palette.warning)
-                                }
-                            }
-                            .frame(minHeight: Theme.Size.touchMin, alignment: .leading)
-                        }
+            Group {
+                if active.isEmpty {
+                    EmptyStateView(
+                        symbol: "doc.text.viewfinder",
+                        title: "No medications",
+                        message: "Add one by scanning its prescription label. RemindRx keeps up to \(ScheduleLimits.maxMedications) medications.",
+                        actionTitle: "Scan a label",
+                        actionHint: "Opens Add medication, where you can scan a label, choose a photo, or enter the details.") {
+                        showAdd = true
                     }
-                    .onDelete(perform: delete)
-                } header: {
-                    Text("\(active.count) of \(ScheduleLimits.maxMedications) medications")
-                }
-
-                if !active.isEmpty {
-                    Section {
-                        NavigationLink("Weekly schedule") { WeeklyScheduleView() }
-                        NavigationLink("Refill sync") { RefillSyncView() }
-                    }
+                } else {
+                    list
                 }
             }
             .navigationTitle("Medications")
@@ -50,11 +34,36 @@ struct MedicationsView: View {
             }
             .sheet(isPresented: $showAdd) { AddMedicationView() }
             .sheet(item: $editing) { med in EditMedicationView(medication: med) }
-            .overlay {
-                if active.isEmpty {
-                    ContentUnavailableView("No medications", systemImage: "pills",
-                                           description: Text("Tap + to scan a prescription label."))
+        }
+    }
+
+    private var list: some View {
+        List {
+            Section {
+                ForEach(active) { med in
+                    Button { editing = med } label: {
+                        VStack(alignment: .leading, spacing: Theme.Space.xs) {
+                            Text(med.displayName).font(Theme.Font.title).foregroundStyle(Theme.Palette.ink)
+                            Text(detail(med)).font(Theme.Font.caption).foregroundStyle(Theme.Palette.inkMuted)
+                            RefillStatusView(status: RefillPlanner.status(med.refillSupply, now: .now),
+                                             refillsRemaining: med.refillsRemaining, font: Theme.Font.caption)
+                            if med.newBottleReviewPending {
+                                Label("New bottle: scan it or confirm the directions", systemImage: "doc.text.viewfinder")
+                                    .font(Theme.Font.caption)
+                                    .foregroundStyle(Theme.Palette.warning)
+                            }
+                        }
+                        .frame(minHeight: Theme.Size.touchMin, alignment: .leading)
+                    }
                 }
+                .onDelete(perform: delete)
+            } header: {
+                Text("\(active.count) of \(ScheduleLimits.maxMedications) medications")
+            }
+
+            Section {
+                NavigationLink("Weekly schedule") { WeeklyScheduleView() }
+                NavigationLink("Refill sync") { RefillSyncView() }
             }
         }
     }
