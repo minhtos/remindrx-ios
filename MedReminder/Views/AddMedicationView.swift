@@ -115,10 +115,18 @@ struct AddMedicationView: View {
     }
 
     private func save() {
-        guard let draft else { return }
-        context.insert(Medication(draft: draft))
-        try? context.save()
+        guard let draft, Self.insert(draft, into: context) != nil else { return }
         Task { await Rescheduler.run(context) }
         dismiss()
+    }
+
+    /// The only place a Medication is created. Inserts nothing (and returns nil) unless the draft
+    /// is ready to save, so an unconfirmed scan or an unchosen frequency can never be scheduled.
+    @discardableResult
+    static func insert(_ draft: MedicationDraft, into context: ModelContext) -> Medication? {
+        guard let medication = Medication(draft: draft) else { return nil }
+        context.insert(medication)
+        try? context.save()
+        return medication
     }
 }

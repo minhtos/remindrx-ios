@@ -56,6 +56,11 @@ struct RuleBasedInterpreter: LabelInterpreter {
 
     func frequency(in sig: String) -> Frequency? {
         if has(#"\bprn\b|as needed|when needed|if needed"#, sig) { return .asNeeded }
+        // Schedules longer than a day ("once weekly", "every other day") are not supported; reading
+        // them as once daily would be a guess, so leave the frequency for the patient to choose.
+        if has(#"\bweekly\b|\bmonthly\b|(?:once|one time|1\s*time|each|every|per|a)\s+(?:a\s+)?(?:week|month)\b|every other day|\bqod\b|alternate days|every\s+\d+\s+days"#, sig) {
+            return nil
+        }
 
         let hours = Self.capture(#"every\s+(\d{1,2})(?:\s*(?:-|to)\s*\d{1,2})?\s*(?:hours?|hrs?)"#, in: sig)
             ?? Self.capture(#"\bq\s?(\d{1,2})\s?h\b"#, in: sig)
@@ -66,6 +71,8 @@ struct RuleBasedInterpreter: LabelInterpreter {
         if has(#"\b(?:four|4)\s*(?:times|x)|\bqid\b"#, sig) { return .timesDaily(4) }
         if has(#"\b(?:three|3)\s*(?:times|x)|\btid\b"#, sig) { return .timesDaily(3) }
         if has(#"\btwice\b|\b(?:two|2)\s*(?:times|x)|\bbid\b"#, sig) { return .timesDaily(2) }
+        // Any other explicit count ("5 times daily") must not fall through to the "daily" rule below.
+        if has(#"\b(?:[05-9]|\d{2,}|five|six|seven|eight|nine|ten)\s*(?:times|x)\b"#, sig) { return nil }
         if has(#"bedtime|at night|\bhs\b|nightly|every night|every evening"#, sig) { return .bedtime }
         if has(#"\bonce\b|\bone time\b|\b1\s*(?:time|x)\b|\bdaily\b|every day|each day|every morning|\bqd\b|\bqam\b"#, sig) {
             return .timesDaily(1)
@@ -165,7 +172,7 @@ struct RemoteInterpreter: LabelInterpreter {
             parsed.name = r.name ?? ""
             parsed.strength = r.strength ?? ""
             parsed.instructions = r.instructions ?? ""
-            parsed.frequency = r.frequency.flatMap(Frequency.init(rawValue:))
+            parsed.frequency = Self.frequency(from: r.frequency)
             parsed.relation = r.mealRelation.flatMap(MealRelation.init(rawValue:)) ?? .none
             parsed.quantity = r.quantity
             if let s = r.fillDate {
@@ -178,6 +185,12 @@ struct RemoteInterpreter: LabelInterpreter {
         } catch {
             return await fallback.interpret(ocrText)
         }
+    }
+
+    /// Unknown or out-of-range values (e.g. "daily:0", "hours:2") become nil, so the patient
+    /// must choose; they are never clamped into a schedule the label did not state.
+    static func frequency(from raw: String?) -> Frequency? {
+        raw.flatMap(Frequency.init(rawValue:)).flatMap { $0.isInRange ? $0 : nil }
     }
 }
 
