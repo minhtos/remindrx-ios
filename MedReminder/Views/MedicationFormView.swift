@@ -84,6 +84,19 @@ struct MedicationFormView: View {
                 header("Medication", [.name, .strength])
             }
 
+            if let note = SpecialTiming.match(name: draft.name)?.note {
+                Section {
+                    Label(note, systemImage: "info.circle")
+                        .font(Theme.Font.body)
+                        .foregroundStyle(Theme.Palette.inkMuted)
+                        .fixedSize(horizontal: false, vertical: true)
+                } header: {
+                    Text("Good to know")
+                } footer: {
+                    Text("General information. It does not change your reminder times.")
+                }
+            }
+
             Section {
                 Picker("Schedule", selection: kindBinding) {
                     Text("Choose…").tag(FrequencyKind?.none)
@@ -254,6 +267,7 @@ struct MedicationFormView: View {
             resetAnchor(from: old, to: new)
         }
         .onChange(of: draft.relation) { _, _ in resetManual() }
+        .onChange(of: draft.name) { _, _ in draft.steerMealRelation() }
     }
 
     // MARK: Weekly anchor (one picker for all three patterns)

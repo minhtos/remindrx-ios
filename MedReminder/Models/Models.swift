@@ -392,6 +392,7 @@ struct MedicationDraft: Hashable {
         frequencyUnreadable = frequency == nil
         needsLabelConfirmation = true
         relation = parsed.relation
+        steerMealRelation()
         quantity = parsed.quantity
         fillDate = parsed.fillDate
         timeOfDay = parsed.timeOfDay
@@ -421,6 +422,13 @@ struct MedicationDraft: Hashable {
         firstDoseMinute = m.firstDoseMinute; timeOfDay = m.timeOfDay; startDate = m.patternStartDate
         prnIntervalHours = m.prnIntervalHours; prnMaxPerDay = m.prnMaxPerDay
         prnReminderEnabled = m.prnReminderEnabled
+    }
+
+    /// The special-timing table's before-meals tier steers an unset meal relation to before meals (then
+    /// 1 hour before each meal, see `ScheduleEngine`). A with- or after-meal relation is kept. The patient sees
+    /// it in the Meals picker and confirms it like every other read.
+    mutating func steerMealRelation() {
+        if relation == .none, SpecialTiming.match(name: name)?.rule == .beforeMeals { relation = .before }
     }
 
     /// A rescan reads the label again; the patient's own choices that no label states (first dose time,
