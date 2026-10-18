@@ -54,18 +54,19 @@ struct Reminder: Equatable {
 
     /// Stable per medication and alert ("refill-<id>-7", "refill-<id>-5"), so re-planning replaces
     /// the previous request instead of adding another.
-    static func refill(medicationID: UUID, name: String, alert: RefillAlert) -> Reminder {
+    /// RefillSync passes its own `body`; the id never depends on it.
+    static func refill(medicationID: UUID, name: String, alert: RefillAlert, body: String? = nil) -> Reminder {
         Reminder(id: "\(refillPrefix)\(medicationID.uuidString)-\(alert.daysBefore)", kind: .refill,
                  trigger: .at(alert.fireDate), title: refillTitle,
-                 body: "\(name) — about \(alert.daysBefore) days left.", minute: noSlot, doseEvent: nil)
+                 body: body ?? "\(name) — about \(alert.daysBefore) days left.", minute: noSlot, doseEvent: nil)
     }
 
     /// Stable per medication ("refill-<id>-renewal"). It shares the refill prefix, so it sits in the refill
     /// tier and is rebuilt and replaced together with the -7/-5 alerts on every re-plan.
-    static func renewal(medicationID: UUID, name: String, alert: RefillAlert) -> Reminder {
+    static func renewal(medicationID: UUID, name: String, alert: RefillAlert, body: String? = nil) -> Reminder {
         Reminder(id: "\(refillPrefix)\(medicationID.uuidString)-renewal", kind: .refill,
                  trigger: .at(alert.fireDate), title: renewalTitle,
-                 body: "\(name) has no refills left. Please contact your prescriber's office to renew it — about \(alert.daysBefore) days left.",
+                 body: body ?? "\(name) has no refills left. Please contact your prescriber's office to renew it — about \(alert.daysBefore) days left.",
                  minute: noSlot, doseEvent: nil)
     }
 }
@@ -149,9 +150,17 @@ enum NotificationBudget {
     }
 
     /// Refill alerts still ahead of `now` for each medication, plus its renewal alert when no refills are left;
-    /// none for PRN, missing data or already run out.
-    static func refillReminders(supplies: [RefillSupply], now: Date, calendar: Calendar = .current) -> [Reminder] {
-        supplies.flatMap { supply in
+    /// none for PRN, missing data or already run out. With a `sync` target, medications in the sync plan count
+    /// back from the shared sync date instead (`SyncPlanner.reminders`); same ids and per-medication counts, so
+    /// the refill tier's worst case does not grow. Nil `sync` is plain per-medication planning.
+    static func refillReminders(supplies: [RefillSupply], now: Date, calendar: Calendar = .current,
+                                sync: SyncTarget? = nil) -> [Reminder] {
+        let plan = sync.map { SyncPlanner.plan(supplies, target: $0, now: now, calendar: calendar) }
+        let rows = Dictionary((plan?.rows ?? []).map { ($0.medicationID, $0) }, uniquingKeysWith: { first, _ in first })
+        return supplies.flatMap { supply -> [Reminder] in
+            if let syncDate = plan?.syncDate, let row = rows[supply.medicationID] {
+                return SyncPlanner.reminders(row, syncDate: syncDate, now: now, calendar: calendar)
+            }
             let refills = RefillPlanner.alerts(supply, now: now, calendar: calendar).map {
                 Reminder.refill(medicationID: supply.medicationID, name: supply.name, alert: $0)
             }

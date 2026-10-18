@@ -37,10 +37,11 @@ final class NotificationScheduler {
     /// Replenishes the rolling horizon: rebuilds slot reminders, refill alerts and nudges, keeping pending
     /// snoozes. `Rescheduler.run` calls it on launch, foreground, medication/settings edits and after dose
     /// actions, so a new fill date, quantity or frequency replaces the medication's old refill alerts.
-    /// `names` maps medication id -> text shown in the notification body.
+    /// `names` maps medication id -> text shown in the notification body. `sync` (RefillSync, nil = off) moves
+    /// refill and renewal alerts of synced medications to the shared sync date; dose reminders ignore it.
     func reschedule(specs: [MedicationSpec], names: [UUID: String], meals: MealTimes,
                     followUps: FollowUpSettings, resolved: Set<ResolvedDose>,
-                    refills supplies: [RefillSupply] = []) async {
+                    refills supplies: [RefillSupply] = [], sync: SyncTarget? = nil) async {
         await serialized { [self] in
             let time = self.now()
             let pending = await center.pendingReminders()
@@ -59,7 +60,8 @@ final class NotificationScheduler {
                       let until = snoozeUntil[dose.minute] else { return true }
                 return dose.sortDate >= until
             }
-            let refills = NotificationBudget.refillReminders(supplies: supplies, now: time, calendar: calendar)
+            let refills = NotificationBudget.refillReminders(supplies: supplies, now: time, calendar: calendar,
+                                                             sync: sync)
             var nudgeSettings = followUps
             nudgeSettings.count = min(followUps.count, NotificationBudget.maxNudgesPerDose)
             let plan = FollowUpPlanner.plan(specs: specs, meals: meals, settings: nudgeSettings, resolved: resolved,
@@ -269,6 +271,7 @@ enum Rescheduler {
             meals: .current,
             followUps: .current,
             resolved: resolved,
-            refills: meds.map(\.refillSupply))
+            refills: meds.map(\.refillSupply),
+            sync: RefillSyncSettings.current.activeTarget)
     }
 }

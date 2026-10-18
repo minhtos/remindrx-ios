@@ -70,6 +70,13 @@ enum RefillPlanner {
         return Int((Double(max(quantity, 0)) * rate.days / rate.doses).rounded(.down))
     }
 
+    /// Doses needed to cover `days` days, rounded UP (the opposite of `daysSupply`, and for the same reason:
+    /// a pharmacy short fill must never leave the patient a dose short). Nil when there is no daily rate.
+    static func doses(forDays days: Int, frequency: Frequency, weekdays: Set<Int>) -> Int? {
+        guard let rate = dailyRate(frequency, weekdays: weekdays) else { return nil }
+        return Int((Double(max(days, 0)) * rate.doses / rate.days).rounded(.up))
+    }
+
     /// fillDate + daysSupply days, at day granularity (start of the runout day).
     static func runoutDate(fillDate: Date, daysSupply: Int, calendar: Calendar = .current) -> Date? {
         calendar.date(byAdding: .day, value: daysSupply, to: calendar.startOfDay(for: fillDate))
@@ -133,7 +140,8 @@ enum RefillPlanner {
     }
 
     /// `daysBefore` runout at `alertMinute`, or nil if that time is not after `now` (alerts are never sent late).
-    private static func futureAlert(daysBefore: Int, runout: Date, now: Date, calendar: Calendar) -> RefillAlert? {
+    /// RefillSync passes its alert anchor as `runout` (see `SyncPlanner.alertAnchor`).
+    static func futureAlert(daysBefore: Int, runout: Date, now: Date, calendar: Calendar) -> RefillAlert? {
         guard let day = calendar.date(byAdding: .day, value: -daysBefore, to: runout),
               let fire = calendar.date(byAdding: .minute, value: alertMinute, to: day),
               fire > now else { return nil }

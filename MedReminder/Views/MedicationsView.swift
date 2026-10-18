@@ -63,6 +63,7 @@ struct MedicationsView: View {
 
             Section {
                 NavigationLink("Weekly schedule") { WeeklyScheduleView() }
+                NavigationLink("Refill sync") { RefillSyncView() }
             }
         }
     }
