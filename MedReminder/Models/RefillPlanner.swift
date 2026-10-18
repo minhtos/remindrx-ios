@@ -46,6 +46,8 @@ enum RefillPlanner {
 
     /// Average doses per day over the week, as whole-number numerator and denominator.
     /// timesDaily(n) = n x active/7, everyHours(h) = 24/h x active/7, bedtime = 1 x active/7.
+    /// Weekly patterns use their exact doses per week, whatever days they fall on: 3 times a week = 3/7,
+    /// once a week = 1/7, every other day = 3.5/7 (kept whole as doses per 14 days: 6, 2, 7).
     /// Nil for as-needed (PRN) medications and when no day is scheduled.
     private static func dailyRate(_ frequency: Frequency, weekdays: Set<Int>) -> (doses: Double, days: Double)? {
         let active = Double(weekdays.filter { (1...7).contains($0) }.count)
@@ -55,6 +57,7 @@ enum RefillPlanner {
         case .timesDaily(let n): return n > 0 ? (Double(n) * active, 7) : nil
         case .everyHours(let h): return h > 0 ? (24 * active, Double(h) * 7) : nil
         case .bedtime: return (active, 7)
+        case .weekly(let pattern): return (Double(pattern.dosesPerFortnight), 14)
         }
     }
 

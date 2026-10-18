@@ -35,9 +35,13 @@ final class LabelInterpreterTests: XCTestCase {
     func testPRNWinsOverInterval() { XCTAssertEqual(sig("Take 1 tablet every 6 hours as needed for pain").frequency, .asNeeded) }
     func testUnknownFrequencyIsNil() { XCTAssertNil(sig("Take 1 tablet as directed").frequency) }
     func testTooFrequentIntervalIsNil() { XCTAssertNil(sig("Take 1 tablet every 2 hours").frequency) }
+    // Prompt H: once weekly and every other day are now read as weekly patterns (days chosen at confirmation);
+    // they must still never become once daily, and unsupported longer schedules stay unread.
     func testWeeklyIsNilNotOnceDaily() {
-        XCTAssertNil(sig("Take 1 tablet by mouth once weekly").frequency)
-        XCTAssertNil(sig("Take 1 tablet every other day").frequency)
+        XCTAssertEqual(sig("Take 1 tablet by mouth once weekly").frequency, .weekly(.once))
+        XCTAssertEqual(sig("Take 1 tablet every other day").frequency, .weekly(.everyOtherDay))
+        XCTAssertNil(sig("Take 1 tablet by mouth once monthly").frequency)
+        XCTAssertNil(sig("Take 1 tablet twice weekly").frequency)
     }
     func testUnsupportedCountIsNilNotOnceDaily() { XCTAssertNil(sig("Take 1 tablet 5 times daily").frequency) }
 

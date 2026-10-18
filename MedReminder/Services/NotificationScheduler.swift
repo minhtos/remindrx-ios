@@ -39,9 +39,12 @@ final class NotificationScheduler {
     /// actions, so a new fill date, quantity or frequency replaces the medication's old refill alerts.
     /// `names` maps medication id -> text shown in the notification body. `sync` (RefillSync, nil = off) moves
     /// refill and renewal alerts of synced medications to the shared sync date; dose reminders ignore it.
+    /// `prn` holds the as-needed medications: each gets at most one "you may take it again" reminder under
+    /// its fixed id, rebuilt here, so a newly logged dose replaces it.
     func reschedule(specs: [MedicationSpec], names: [UUID: String], meals: MealTimes,
                     followUps: FollowUpSettings, resolved: Set<ResolvedDose>,
-                    refills supplies: [RefillSupply] = [], sync: SyncTarget? = nil) async {
+                    refills supplies: [RefillSupply] = [], sync: SyncTarget? = nil,
+                    prn: [PRNPlan] = []) async {
         await serialized { [self] in
             let time = self.now()
             let pending = await center.pendingReminders()
@@ -62,21 +65,23 @@ final class NotificationScheduler {
             }
             let refills = NotificationBudget.refillReminders(supplies: supplies, now: time, calendar: calendar,
                                                              sync: sync)
+            let available = NotificationBudget.prnReminders(prn, now: time)
             var nudgeSettings = followUps
             nudgeSettings.count = min(followUps.count, NotificationBudget.maxNudgesPerDose)
             let plan = FollowUpPlanner.plan(specs: specs, meals: meals, settings: nudgeSettings, resolved: resolved,
                                             snoozeUntil: snoozeUntil, now: time, calendar: calendar,
                                             horizonDays: NotificationBudget.horizonDays,
                                             budget: NotificationBudget.cap - doses.count - snoozeUntil.count
-                                                - refills.count)
+                                                - available.count - refills.count)
             let nudges = plan.map {
                 Reminder.followUp(dayKey: $0.dayKey, minute: $0.minute, attempt: $0.attempt, at: $0.fireDate,
                                   list: $0.medicationIDs.compactMap { names[$0] }.joined(separator: "\n"))
             }
-            // Every refill request is rebuilt, so alerts of deleted, PRN or ran-out medications go too.
-            await commit(pending: pending, adding: doses + refills + nudges) {
+            // Every refill and availability request is rebuilt, so those of deleted, PRN or ran-out medications
+            // (or with the reminder switched off) go too.
+            await commit(pending: pending, adding: doses + available + refills + nudges) {
                 $0.id.hasPrefix(Reminder.slotPrefix) || $0.id.hasPrefix(Reminder.followUpPrefix)
-                    || $0.id.hasPrefix(Reminder.refillPrefix)
+                    || $0.id.hasPrefix(Reminder.refillPrefix) || $0.isPRNAvailability
             }
         }
     }
@@ -211,8 +216,8 @@ private extension Reminder {
         content.title = title
         content.body = body
         content.sound = .default
-        if kind == .refill {
-            content.interruptionLevel = .active         // a heads-up, not a dose: no Snooze action
+        if kind == .refill || isPRNAvailability {
+            content.interruptionLevel = .active         // a heads-up, not a due dose: no Snooze action
         } else {
             content.categoryIdentifier = NotificationScheduler.categoryID
             content.interruptionLevel = .timeSensitive
@@ -261,9 +266,12 @@ enum Rescheduler {
         let meds = (try? context.fetch(descriptor)) ?? []
 
         let today = Calendar.current.startOfDay(for: .now)
-        let eventDescriptor = FetchDescriptor<DoseEvent>(predicate: #Predicate { $0.day >= today })
+        // From yesterday: an as-needed dose late last night can still set today's "next dose OK" time.
+        let since = Calendar.current.date(byAdding: .day, value: -1, to: today) ?? today
+        let eventDescriptor = FetchDescriptor<DoseEvent>(predicate: #Predicate { $0.day >= since })
         let events = (try? context.fetch(eventDescriptor)) ?? []
-        let resolved = Set(events.map { ResolvedDose(day: $0.day, minute: $0.slotMinute, medicationID: $0.medicationID) })
+        let resolved = Set(events.filter { $0.day >= today }
+            .map { ResolvedDose(day: $0.day, minute: $0.slotMinute, medicationID: $0.medicationID) })
 
         await NotificationScheduler.shared.reschedule(
             specs: meds.map(\.spec),
@@ -272,6 +280,7 @@ enum Rescheduler {
             followUps: .current,
             resolved: resolved,
             refills: meds.map(\.refillSupply),
-            sync: RefillSyncSettings.current.activeTarget)
+            sync: RefillSyncSettings.current.activeTarget,
+            prn: meds.compactMap { $0.prnPlan(doses: events) })
     }
 }

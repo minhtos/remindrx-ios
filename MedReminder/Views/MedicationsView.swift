@@ -70,6 +70,10 @@ struct MedicationsView: View {
 
     private func detail(_ med: Medication) -> String {
         var parts = [med.frequency.summary]
+        if med.frequency == .weekly(.threeTimes) || med.frequency == .weekly(.once) {
+            let symbols = Calendar.current.shortWeekdaySymbols
+            parts.append(med.weekdays.sorted().map { symbols[$0 - 1] }.joined(separator: ", "))
+        }
         if med.mealRelation != .none { parts.append(med.mealRelation.label.lowercased()) }
         return parts.joined(separator: " · ")
     }
@@ -146,11 +150,13 @@ struct WeeklyScheduleView: View {
     var body: some View {
         let byID = Dictionary(uniqueKeysWithValues: meds.map { ($0.id, $0) })
         let specs = meds.map(\.spec)
-        let symbols = Calendar.current.weekdaySymbols
+        let today = Calendar.current.startOfDay(for: .now)
+        // The next 7 dates rather than abstract weekdays, so every-other-day medications show on their real days.
+        let days = (0..<7).compactMap { Calendar.current.date(byAdding: .day, value: $0, to: today) }
         List {
-            ForEach(1...7, id: \.self) { weekday in
-                let slots = ScheduleEngine.slots(for: specs, on: weekday, meals: .current)
-                Section(symbols[weekday - 1]) {
+            ForEach(days, id: \.self) { day in
+                let slots = ScheduleEngine.slots(for: specs, onDay: day, meals: .current)
+                Section(day.formatted(.dateTime.weekday(.wide).month(.abbreviated).day())) {
                     if slots.isEmpty {
                         Text("Nothing scheduled").foregroundStyle(Theme.Palette.inkMuted)
                     }

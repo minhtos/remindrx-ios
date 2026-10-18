@@ -124,6 +124,7 @@ struct AddMedicationView: View {
             rawText = text
             let parsed = await Interpreters.default.interpret(text)
             draft = MedicationDraft(parsed: parsed)
+            if let updating { draft?.keepPreferences(of: updating) }
         } catch {
             errorMessage = error.localizedDescription
         }

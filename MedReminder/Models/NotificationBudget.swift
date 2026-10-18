@@ -5,7 +5,7 @@ import Foundation
 struct Reminder: Equatable {
     /// Priority under the budget, highest first. Lower tiers are deferred/dropped first.
     enum Kind: Int, Comparable {
-        case dose = 0       // slot reminders and snoozes: never evicted
+        case dose = 0       // slot reminders, snoozes and as-needed availability reminders: never evicted
         case refill = 1     // refill alerts at runout -7/-5, plus the renewal alert (see RefillPlanner)
         case followUp = 2   // missed-dose nudges: first to go when the budget is tight
 
@@ -21,7 +21,9 @@ struct Reminder: Equatable {
     static let snoozePrefix = "snooze-"
     static let followUpPrefix = "followup-"
     static let refillPrefix = "refill-"
+    static let prnPrefix = "prn-"
     static let doseTitle = "Time for your medication"
+    static let prnTitle = "As-needed medication"
     static let refillTitle = "Time to plan a refill"
     static let renewalTitle = "Time to start a renewal"
     /// `minute` for reminders not tied to a dose slot, so slot-based clean-up never matches them.
@@ -69,6 +71,15 @@ struct Reminder: Equatable {
                  body: body ?? "\(name) has no refills left. Please contact your prescriber's office to renew it — about \(alert.daysBefore) days left.",
                  minute: noSlot, doseEvent: nil)
     }
+
+    /// One fixed id per as-needed medication ("prn-<id>"), so each logged dose replaces the reminder instead
+    /// of stacking another. Dose tier; no snooze (it says the patient *may*, not must, take a dose).
+    static func prnAvailable(medicationID: UUID, name: String, at date: Date) -> Reminder {
+        Reminder(id: "\(prnPrefix)\(medicationID.uuidString)", kind: .dose, trigger: .at(date), title: prnTitle,
+                 body: "You may take \(name) again if needed.", minute: noSlot, doseEvent: nil)
+    }
+
+    var isPRNAvailability: Bool { id.hasPrefix(Reminder.prnPrefix) }
 }
 
 /// The only surface that touches the system notification center. `NotificationScheduler` is its
@@ -95,6 +106,9 @@ enum NotificationBudget {
     /// Refill tier, renewal ladder: at most one more per medication (none left on every prescription).
     /// Doses + refills + renewals (32 + 12 + 6 = 50) still fit under `cap`.
     static let maxRenewalRequests = ScheduleLimits.maxMedications
+    /// Dose tier, as-needed availability reminders: one fixed id per medication, so at most 6.
+    /// Everything but nudges together: 32 + 6 + 12 + 6 = 56, still under `cap`.
+    static let maxPRNRequests = ScheduleLimits.maxMedications
 
     /// Picks what stays pending. For a repeated id the later entry wins. Ranked dose > refill > follow-up,
     /// earliest first; follow-ups past `maxNudgesPerDose` for one dose event are dropped, then the list is
@@ -120,14 +134,20 @@ enum NotificationBudget {
     /// Dose reminders for the rolling horizon, one per *slot* (not per drug). A slot identical on every
     /// weekday gets one daily repeating request, which never runs out; any other slot gets one-off requests
     /// for the slot times still ahead in the next `days` days, topped up by every `Rescheduler.run`.
+    /// Every-other-day medications follow dates, not weekdays, so their times are always one-offs.
     /// At most 8 slots/day x 3 days = 24 requests either way.
     static func doseReminders(specs: [MedicationSpec], names: [UUID: String], meals: MealTimes, now: Date,
                               calendar: Calendar = .current,
                               days: Int = NotificationBudget.horizonDays) -> [Reminder] {
         func body(_ slot: DoseSlot) -> String { slot.medicationIDs.compactMap { names[$0] }.joined(separator: "\n") }
 
-        let perDay = (1...7).map { ScheduleEngine.slots(for: specs, on: $0, meals: meals) }
-        let daily = perDay[0].filter { slot in perDay.allSatisfy { $0.contains(slot) } }
+        let byDate = specs.filter { $0.frequency == .weekly(.everyOtherDay) }
+        let dateMinutes = Set(byDate.flatMap { ScheduleEngine.times(for: $0, meals: meals) })
+        let byWeekday = specs.filter { $0.frequency != .weekly(.everyOtherDay) }
+        let perDay = (1...7).map { ScheduleEngine.slots(for: byWeekday, on: $0, meals: meals) }
+        let daily = perDay[0].filter { slot in
+            !dateMinutes.contains(slot.minute) && perDay.allSatisfy { $0.contains(slot) }
+        }
         let dailyMinutes = Set(daily.map(\.minute))
         var result = daily.map { slot in
             Reminder(id: "\(Reminder.slotPrefix)0-\(slot.minute)", kind: .dose, trigger: .daily(minute: slot.minute),
@@ -138,7 +158,7 @@ enum NotificationBudget {
         for offset in 0..<max(days, 0) {
             guard let day = calendar.date(byAdding: .day, value: offset, to: today) else { continue }
             let key = FollowUpPlanner.dayKey(day, calendar: calendar)
-            let slots = ScheduleEngine.slots(for: specs, on: calendar.component(.weekday, from: day), meals: meals)
+            let slots = ScheduleEngine.slots(for: specs, onDay: day, calendar: calendar, meals: meals)
             for slot in slots where !dailyMinutes.contains(slot.minute) {
                 guard let fire = calendar.date(byAdding: .minute, value: slot.minute, to: day), fire > now else { continue }
                 result.append(Reminder(id: "\(Reminder.slotPrefix)\(key)-\(slot.minute)", kind: .dose, trigger: .at(fire),
@@ -147,6 +167,16 @@ enum NotificationBudget {
             }
         }
         return result
+    }
+
+    /// One "you may take it again" reminder per as-needed medication with a stated interval and the reminder
+    /// on, at last dose + interval, if still ahead. Nothing without an interval: none is ever invented.
+    static func prnReminders(_ plans: [PRNPlan], now: Date) -> [Reminder] {
+        plans.compactMap { plan in
+            PRNGuard.availabilityDate(plan, now: now).map {
+                Reminder.prnAvailable(medicationID: plan.medicationID, name: plan.name, at: $0)
+            }
+        }
     }
 
     /// Refill alerts still ahead of `now` for each medication, plus its renewal alert when no refills are left;
