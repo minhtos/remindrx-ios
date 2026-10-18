@@ -21,6 +21,7 @@ Scan a prescription label → on-device OCR → parse frequency (QD/BID/TID/QID,
 - [x] Notification budget (branch `fix/notification-budget`, 2026-10-18): one gate (`NotificationScheduler.commit` + `Models/NotificationBudget.swift`) caps pending requests at **60** (iOS limit 64). Priority: dose reminders + snoozes never evicted (worst case 32) > refill tier (reserved, not built) > missed-dose nudges (max 2 per dose, deferred first). Snooze swaps the slot's pending requests instead of stacking. Worst-case tests in `NotificationBudgetTests`. Source-checked only (Stage L) — CI build/test still owed.
 - [x] Refill alerts (branch `feature/refill-alerts`, 2026-10-18, Prompt D / Roadmap #1): pure `Models/RefillPlanner.swift` — doses/day averaged over scheduled weekdays (times daily n, every N hours = 24/N, bedtime = 1), days of supply **always rounded down** (partial day never counts), runout = fill date + days. Alerts at runout −7 / −5 days (10:00) go through the existing `commit` gate in the refill tier (≤ 12, doses still never evicted); ids `refill-<med id>-7/-5`, rebuilt on every `Rescheduler.run`, so edits/refills replace rather than duplicate. No alerts for PRN, missing quantity/fill date, or already run out; only future alerts when already inside the window. Medications list + edit screen show days left / ran out / what's missing (icon + text). Form gained quantity + fill-date fields. Tests: `RefillPlannerTests`, `RefillSchedulingTests`. Source-checked only (Stage L) — CI build/test still owed.
 - [x] Refills remaining + renewal ladder + rescan-new-bottle (branch `feature/renewal-ladder`, 2026-10-18, Prompt G): `Medication.refillsRemaining` (optional, manual entry in the form — `LabelInterpreter` does not extract a refill count, OCR scope not expanded). "Mark refilled" on the medication screen: patient checks fill date + quantity, refills left −1 (floor 0, nil stays nil), replan replaces alerts. With 0 refills left, `RefillPlanner.renewalAlert` adds one alert at runout −10 (days of supply ≤ 45) or −14 (> 45), additive to −7/−5, id `refill-<med id>-renewal`, refill tier of the same `commit` gate (worst case 32 doses + 12 refills + 6 renewals = 50 ≤ 60); nil or > 0 refills = exactly as before; PRN excluded like refill alerts. Marking refilled with 0 left (a renewal), or being at runout with 0 left, prompts "New bottle? Scan it to update this medication.": rescan goes through the existing scan → review → label-confirmation gate but updates the **existing** record (`AddMedicationView.update` → `Medication.applyRescan`; `Medication(draft:)` stays the only creation site), and the review screen lists changed fields old vs new and marks changed sections (icon + text). **Prescriber is not a modeled field**, so it is not compared; all modeled fields are. Explicit "Same as before" skip records `patientConfirmedUnchangedAt` (date) and requires a toggle; until a rescan or that statement, `newBottleReviewPending` flags the med on Today, the list and its screen (dose reminders keep running on saved directions). Medications list + form show "2 refills left" / "No refills left — renewal needed". Tests: `RenewalLadderTests`, `RenewalSchedulingTests`, `RenewalRecordTests` (27 new; 78 → 105). Source-checked only (Stage L) — CI build/test still owed.
+- [x] Demo polish (branch `feature/demo-polish`, 2026-10-18, Prompt E), no medical/scheduling logic changed. **Icon**: `scripts/make_appicon.py` (stdlib-only PNG writer) renders `Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png`, a 45° capsule pill in `primary` #0066cc with a white split band and thin darker rim on a full-bleed white square; single-size icon set, no project.yml change (target sources already cover `MedReminder/`). **Onboarding**: 3 pages (what it does, camera + notification priming, "You always review the label before saving"), full-screen cover from `RootView`, Skip, shown once via `@AppStorage("onboarding.completed")`. Explains only, requests nothing: camera prompt = iOS on first **Scan label** (`AddMedicationView` → `DocumentCamera`); notification prompt = `RootView` (unchanged call, but on first run deferred until onboarding closes). **Empty states**: Today + Medications with no medications (icon, title, one sentence, one **Scan a label** button → existing Add medication sheet); Today "Nothing scheduled today" card when medications exist but none fall today. Tests: `OnboardingTests` (4 new; 105 → 109). Source-checked only (Stage L) — CI build/test and real screenshots (Mac pass) still owed.
 - [x] UI described: Today (swipe-to-confirm), Medications, Weekly Schedule, Settings
 - [x] Safety rule in README: patient always reviews parsed result before saving; unreadable frequency forces manual choice
 - [x] CI described: `.github/workflows/ios.yml` builds + tests on macOS runner
@@ -30,7 +31,7 @@ Scan a prescription label → on-device OCR → parse frequency (QD/BID/TID/QID,
 2. **`.gitignore` risk** — it ignores `Config/Info.plist` and `Config/MedReminder.entitlements`, both referenced in `project.yml`. If those are hand-maintained, a fresh clone/CI will fail. Needs clarification or example templates committed.
 3. **Real-device flow untested** — camera scan (simulator has no camera), notification permission, time-sensitive entitlement, snooze rescheduling.
 4. ~~Refill alerts not built~~ — built on `feature/refill-alerts` (see Status); CI run still owed.
-5. **No app icon, onboarding, missed-dose follow-up, caregiver alerts, HealthKit** — Roadmap #2–3, not v1 blockers.
+5. ~~No app icon, onboarding~~ — built on `feature/demo-polish` (Prompt E). Still none: missed-dose follow-up, caregiver alerts, HealthKit — Roadmap #2–3, not v1 blockers.
 6. **LLM interpreter** — keep OFF for v1. `LABEL_PROXY_URL` is empty for a reason: label text includes patient names; off-device needs privacy review.
 
 ## Next steps — in this order
@@ -40,7 +41,7 @@ Scan a prescription label → on-device OCR → parse frequency (QD/BID/TID/QID,
 ### 3. Real-device end-to-end check (scan → schedule → notify → swipe/snooze)
 ### 4. ~~Build refill alerts~~ — done (2026-10-18, `feature/refill-alerts`)
 ### 4b. ~~Renewal ladder + rescan new bottle~~ — built (2026-10-18, `feature/renewal-ladder`, Prompt G); CI run still owed
-### 5. Demo polish: icon, onboarding, empty states
+### 5. ~~Demo polish: icon, onboarding, empty states~~ — shipped (2026-10-18, `feature/demo-polish`, Prompt E); CI run + Mac screenshots still owed
 
 ---
 
@@ -112,7 +113,7 @@ with 0 refills; update the EXISTING record through the confirm-every-read review
 Tests for all of the above, budget worst case <= 60; keep all 78 existing tests.
 ```
 
-### Prompt E — Demo polish (last)
+### Prompt E — Demo polish (last) — SHIPPED 2026-10-18 on `feature/demo-polish`
 ```
 Polish MedReminder for a demo, no new medical logic:
 1. Simple app icon using the DESIGN.md palette (primary blue on canvas, pill/dose motif, no text).
@@ -142,3 +143,4 @@ Run the build + tests after the rename and report the result.
 - 2026-10-17: Prompt N rename on branch `rename/remindrx` (see Status). Display name RemindRx, bundle `com.minhtos.remindrx`, subtitle "Scan labels, never miss a dose" recorded (store metadata only). Stage L passes; CI not yet run.
 - 2026-10-18: Prompt D refill alerts on branch `feature/refill-alerts` (see Status). Stage L only; CI build/test still owed.
 - 2026-10-18: Prompt G refills remaining + renewal ladder + rescan new bottle on branch `feature/renewal-ladder` (see Status). Prescriber is not a modeled field (not compared on rescan). Stage L only; CI build/test still owed.
+- 2026-10-18: Prompt E demo polish on branch `feature/demo-polish` (see Status): generated app icon, 3-page first-run onboarding, empty states. Screens described in words only; no Mac/simulator on the VM, so real screenshots await a Mac pass. Stage L only; CI build/test still owed.

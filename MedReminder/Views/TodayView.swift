@@ -37,14 +37,13 @@ struct TodayView: View {
         let asNeeded = meds.filter { $0.frequency == .asNeeded }
 
         if meds.isEmpty {
-            ContentUnavailableView {
-                Label("No medications yet", systemImage: "pills")
-            } description: {
-                Text("Scan a prescription label to set up your reminders.")
-            } actions: {
-                Button("Add medication") { showAdd = true }
-                    .buttonStyle(PrimaryButtonStyle())
-                    .padding(.horizontal, Theme.Space.xl)
+            EmptyStateView(
+                symbol: "pills",
+                title: "No medications yet",
+                message: "Scan a prescription label and RemindRx will set up your dose reminders. You review everything before it's saved.",
+                actionTitle: "Scan a label",
+                actionHint: "Opens Add medication, where you can scan a label, choose a photo, or enter the details.") {
+                showAdd = true
             }
         } else {
             ScrollView {
@@ -74,8 +73,19 @@ struct TodayView: View {
                         )
                     }
                     if slots.isEmpty {
-                        Text("Nothing scheduled today.")
-                            .font(Theme.Font.body).foregroundStyle(Theme.Palette.inkMuted)
+                        Card {
+                            Label {
+                                VStack(alignment: .leading, spacing: Theme.Space.xs) {
+                                    Text("Nothing scheduled today").font(Theme.Font.title).foregroundStyle(Theme.Palette.ink)
+                                    Text("None of your reminders fall on today. See other days in Medications, under Weekly schedule.")
+                                        .font(Theme.Font.body).foregroundStyle(Theme.Palette.inkMuted)
+                                }
+                                .fixedSize(horizontal: false, vertical: true)
+                            } icon: {
+                                Image(systemName: "calendar").foregroundStyle(Theme.Palette.primary)
+                            }
+                        }
+                        .accessibilityElement(children: .combine)
                     }
                     if !asNeeded.isEmpty {
                         VStack(alignment: .leading, spacing: Theme.Space.s) {

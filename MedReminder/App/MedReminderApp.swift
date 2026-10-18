@@ -33,6 +33,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
 struct RootView: View {
     @Environment(\.modelContext) private var context
     @Environment(\.scenePhase) private var scenePhase
+    @AppStorage(Onboarding.Key.completed) private var onboardingCompleted = false
 
     var body: some View {
         TabView {
@@ -44,8 +45,19 @@ struct RootView: View {
                 .tabItem { Label("Settings", systemImage: "gearshape") }
         }
         .task {
-            _ = await NotificationScheduler.shared.requestAuthorization()
+            // On first run the notification prompt waits until onboarding (which explains it) is closed.
+            if onboardingCompleted { _ = await NotificationScheduler.shared.requestAuthorization() }
             await Rescheduler.run(context)
+        }
+        .fullScreenCover(isPresented: Binding(get: { !onboardingCompleted }, set: { if !$0 { onboardingCompleted = true } })) {
+            OnboardingView { onboardingCompleted = true }
+        }
+        .onChange(of: onboardingCompleted) { _, completed in
+            guard completed else { return }
+            Task {
+                _ = await NotificationScheduler.shared.requestAuthorization()
+                await Rescheduler.run(context)
+            }
         }
         .onChange(of: scenePhase) { _, phase in
             // Self-heal: rebuild reminders every time the app comes to the foreground.
