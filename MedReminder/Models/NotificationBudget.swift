@@ -1,0 +1,123 @@
+import Foundation
+
+/// One pending local notification, as RemindRx sees it. A plain value so the budget rules can be
+/// tested without UNUserNotificationCenter (see `ReminderCenter`).
+struct Reminder: Equatable {
+    /// Priority under the budget, highest first. Lower tiers are deferred/dropped first.
+    enum Kind: Int, Comparable {
+        case dose = 0       // slot reminders and snoozes: never evicted
+        case refill = 1     // reserved for refill alerts (Roadmap #1, not built yet)
+        case followUp = 2   // missed-dose nudges: first to go when the budget is tight
+
+        static func < (a: Kind, b: Kind) -> Bool { a.rawValue < b.rawValue }
+    }
+
+    enum Trigger: Equatable {
+        case daily(minute: Int)     // repeats every day at this minute
+        case at(Date)               // fires once
+    }
+
+    static let slotPrefix = "slot-"
+    static let snoozePrefix = "snooze-"
+    static let followUpPrefix = "followup-"
+    static let doseTitle = "Time for your medication"
+
+    var id: String
+    var kind: Kind
+    var trigger: Trigger
+    var title: String
+    var body: String
+    var minute: Int             // dose slot (minutes after midnight) this belongs to
+    var doseEvent: String?      // "<dayKey>-<minute>" when tied to one dose on one day
+
+    /// Ranking key within a tier: repeating reminders first, then one-offs, earliest first.
+    var sortDate: Date {
+        switch trigger {
+        case .daily: .distantPast
+        case .at(let date): date
+        }
+    }
+
+    static func event(dayKey: String, minute: Int) -> String { "\(dayKey)-\(minute)" }
+
+    static func followUp(dayKey: String, minute: Int, attempt: Int, at date: Date, list: String) -> Reminder {
+        let doseEvent = event(dayKey: dayKey, minute: minute)
+        return Reminder(id: "\(followUpPrefix)\(doseEvent)-\(attempt)", kind: .followUp, trigger: .at(date),
+                        title: attempt == 1 ? "Missed dose?" : "Still not confirmed",
+                        body: "You haven't confirmed:\n\(list)", minute: minute, doseEvent: doseEvent)
+    }
+}
+
+/// The only surface that touches the system notification center. `NotificationScheduler` is its
+/// only caller, so every request passes the budget. Tests use an in-memory fake.
+protocol ReminderCenter: AnyObject {
+    func pendingReminders() async -> [Reminder]
+    func add(_ reminder: Reminder) async
+    func removePending(ids: [String])
+    func removeDelivered(minute: Int) async
+}
+
+/// Pure budget rules for pending notifications. iOS keeps at most 64 and silently drops the
+/// furthest-out ones beyond that, so RemindRx holds itself to `cap` and decides what goes itself.
+enum NotificationBudget {
+    static let systemLimit = 64         // iOS cap on pending local notifications
+    static let cap = 60                 // RemindRx never keeps more than this pending
+    static let horizonDays = 3          // one-off dose reminders are scheduled this far ahead
+    static let maxNudgesPerDose = 2     // missed-dose follow-ups per dose event
+
+    /// Never-evicted tier, worst case: every slot as a one-off across the horizon, plus one snooze per slot.
+    static let maxDoseRequests = ScheduleLimits.maxSlotsPerDay * horizonDays + ScheduleLimits.maxSlotsPerDay
+
+    /// Picks what stays pending. For a repeated id the later entry wins. Ranked dose > refill > follow-up,
+    /// earliest first; follow-ups past `maxNudgesPerDose` for one dose event are dropped, then the list is
+    /// cut at `cap`. Doses rank first and `maxDoseRequests` < `cap`, so the cut only lands on lower tiers.
+    /// Dropped follow-ups are deferred: the next `reschedule` plans them again, nearest first.
+    static func admit(_ candidates: [Reminder]) -> [Reminder] {
+        var byID: [String: Reminder] = [:]
+        for reminder in candidates { byID[reminder.id] = reminder }
+        let ranked = byID.values.sorted { ($0.kind, $0.sortDate, $0.id) < ($1.kind, $1.sortDate, $1.id) }
+
+        var nudges: [String: Int] = [:]
+        var kept: [Reminder] = []
+        for reminder in ranked where kept.count < cap {
+            if reminder.kind == .followUp, let event = reminder.doseEvent {
+                nudges[event, default: 0] += 1
+                if nudges[event, default: 0] > maxNudgesPerDose { continue }
+            }
+            kept.append(reminder)
+        }
+        return kept
+    }
+
+    /// Dose reminders for the rolling horizon, one per *slot* (not per drug). A slot identical on every
+    /// weekday gets one daily repeating request, which never runs out; any other slot gets one-off requests
+    /// for the slot times still ahead in the next `days` days, topped up by every `Rescheduler.run`.
+    /// At most 8 slots/day x 3 days = 24 requests either way.
+    static func doseReminders(specs: [MedicationSpec], names: [UUID: String], meals: MealTimes, now: Date,
+                              calendar: Calendar = .current,
+                              days: Int = NotificationBudget.horizonDays) -> [Reminder] {
+        func body(_ slot: DoseSlot) -> String { slot.medicationIDs.compactMap { names[$0] }.joined(separator: "\n") }
+
+        let perDay = (1...7).map { ScheduleEngine.slots(for: specs, on: $0, meals: meals) }
+        let daily = perDay[0].filter { slot in perDay.allSatisfy { $0.contains(slot) } }
+        let dailyMinutes = Set(daily.map(\.minute))
+        var result = daily.map { slot in
+            Reminder(id: "\(Reminder.slotPrefix)0-\(slot.minute)", kind: .dose, trigger: .daily(minute: slot.minute),
+                     title: Reminder.doseTitle, body: body(slot), minute: slot.minute, doseEvent: nil)
+        }
+
+        let today = calendar.startOfDay(for: now)
+        for offset in 0..<max(days, 0) {
+            guard let day = calendar.date(byAdding: .day, value: offset, to: today) else { continue }
+            let key = FollowUpPlanner.dayKey(day, calendar: calendar)
+            let slots = ScheduleEngine.slots(for: specs, on: calendar.component(.weekday, from: day), meals: meals)
+            for slot in slots where !dailyMinutes.contains(slot.minute) {
+                guard let fire = calendar.date(byAdding: .minute, value: slot.minute, to: day), fire > now else { continue }
+                result.append(Reminder(id: "\(Reminder.slotPrefix)\(key)-\(slot.minute)", kind: .dose, trigger: .at(fire),
+                                       title: Reminder.doseTitle, body: body(slot), minute: slot.minute,
+                                       doseEvent: Reminder.event(dayKey: key, minute: slot.minute)))
+            }
+        }
+        return result
+    }
+}

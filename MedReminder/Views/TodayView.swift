@@ -123,8 +123,9 @@ struct TodayView: View {
         let body = slot.medicationIDs.compactMap { meds[$0]?.displayName }.joined(separator: "\n")
         snoozedUntil[slot.minute] = now.addingTimeInterval(TimeInterval(minutes * 60))
         Task {
-            await NotificationScheduler.shared.snooze(title: "Time for your medication", body: body,
+            await NotificationScheduler.shared.snooze(title: Reminder.doseTitle, body: body,
                                                       minute: slot.minute, minutes: minutes)
+            await Rescheduler.run(context)      // replans this dose's nudges around the next slot, tops up the horizon
         }
     }
 }

@@ -41,7 +41,9 @@ struct SettingsView: View {
                             ForEach([15, 30, 60], id: \.self) { Text("\($0) minutes").tag($0) }
                         }
                         Picker("Repeat", selection: $followUpCount) {
-                            ForEach([1, 2, 3], id: \.self) { Text("\($0) time\($0 == 1 ? "" : "s")").tag($0) }
+                            ForEach(Array(1...NotificationBudget.maxNudgesPerDose), id: \.self) {
+                                Text("\($0) time\($0 == 1 ? "" : "s")").tag($0)
+                            }
                         }
                     }
                 } header: {
@@ -64,6 +66,7 @@ struct SettingsView: View {
                 }
             }
             .navigationTitle("Settings")
+            .onAppear { followUpCount = min(followUpCount, NotificationBudget.maxNudgesPerDose) }   // older builds allowed 3
             .onChange(of: [wake, breakfast, lunch, dinner, bedtime]) { _, _ in
                 Task { await Rescheduler.run(context) }
             }

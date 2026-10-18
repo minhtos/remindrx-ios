@@ -2,141 +2,225 @@ import Foundation
 import SwiftData
 import UserNotifications
 
-/// iOS allows 64 pending local notifications. We schedule one repeating notification per
-/// *time slot* (not per drug): at most 8 slots x 7 weekdays = 56, leaving 8 for snoozes.
-/// When every weekday has the same slots we use a daily trigger, which needs only <= 8.
+/// Every RemindRx notification is scheduled here, and every add goes through `commit`, which applies
+/// `NotificationBudget`: at most 60 requests pending (iOS allows 64 and silently drops the rest).
+/// Dose reminders (one per *slot*, not per drug, for a rolling 3-day horizon) are never evicted;
+/// missed-dose nudges are the first to be deferred and are re-planned on the next `reschedule`.
 final class NotificationScheduler {
-    static let shared = NotificationScheduler()
+    static let shared = NotificationScheduler(center: SystemReminderCenter())
     static let categoryID = "DOSE"
     static let snoozeActionID = "SNOOZE"
-    private static let slotPrefix = "slot-"
-    private static let snoozePrefix = "snooze-"
-    private static let followUpPrefix = "followup-"
-    private static let pendingLimit = 64        // iOS cap on pending local notifications
-    private static let snoozeReserve = 8        // one snooze per slot, max 8 slots
 
-    private let center = UNUserNotificationCenter.current()
+    private let center: ReminderCenter
+    private let calendar: Calendar
+    private let now: () -> Date
+    private let lock = NSLock()
+    private var tail: Task<Void, Never>?
+
+    init(center: ReminderCenter, calendar: Calendar = .current, now: @escaping () -> Date = { Date() }) {
+        self.center = center
+        self.calendar = calendar
+        self.now = now
+    }
 
     func requestAuthorization() async -> Bool {
-        (try? await center.requestAuthorization(options: [.alert, .sound, .badge])) ?? false
+        (try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge])) ?? false
     }
 
     func registerCategories() {
         let snooze = UNNotificationAction(identifier: Self.snoozeActionID, title: "Snooze", options: [])
         let category = UNNotificationCategory(identifier: Self.categoryID, actions: [snooze],
                                               intentIdentifiers: [], options: [])
-        center.setNotificationCategories([category])
+        UNUserNotificationCenter.current().setNotificationCategories([category])
     }
 
+    /// Replenishes the rolling horizon: rebuilds slot reminders and nudges, keeping pending snoozes.
+    /// `Rescheduler.run` calls it on launch, foreground, medication/settings edits and after dose actions.
     /// `names` maps medication id -> text shown in the notification body.
     func reschedule(specs: [MedicationSpec], names: [UUID: String], meals: MealTimes,
                     followUps: FollowUpSettings, resolved: Set<ResolvedDose>) async {
-        let pending = await center.pendingNotificationRequests()
+        await serialized { [self] in
+            let time = self.now()
+            let pending = await center.pendingReminders()
 
-        // Remember pending snoozes so follow-ups start after them, not before.
-        var snoozeUntil: [Int: Date] = [:]
-        for request in pending where request.identifier.hasPrefix(Self.snoozePrefix) {
-            if let trigger = request.trigger as? UNTimeIntervalNotificationTrigger,
-               let date = trigger.nextTriggerDate(),
-               let minute = request.content.userInfo["minute"] as? Int {
-                snoozeUntil[minute] = date
+            // Remember pending snoozes so follow-ups start after them, not before.
+            var snoozeUntil: [Int: Date] = [:]
+            for reminder in pending where reminder.id.hasPrefix(Reminder.snoozePrefix) {
+                if case .at(let date) = reminder.trigger, date > time { snoozeUntil[reminder.minute] = date }
+            }
+
+            // A pending snooze stands in for today's one-off slot reminder it outlasts (see `snooze`).
+            let today = FollowUpPlanner.dayKey(time, calendar: calendar)
+            let doses = NotificationBudget.doseReminders(specs: specs, names: names, meals: meals,
+                                                         now: time, calendar: calendar).filter { dose in
+                guard dose.doseEvent == Reminder.event(dayKey: today, minute: dose.minute),
+                      let until = snoozeUntil[dose.minute] else { return true }
+                return dose.sortDate >= until
+            }
+            var nudgeSettings = followUps
+            nudgeSettings.count = min(followUps.count, NotificationBudget.maxNudgesPerDose)
+            let plan = FollowUpPlanner.plan(specs: specs, meals: meals, settings: nudgeSettings, resolved: resolved,
+                                            snoozeUntil: snoozeUntil, now: time, calendar: calendar,
+                                            horizonDays: NotificationBudget.horizonDays,
+                                            budget: NotificationBudget.cap - doses.count - snoozeUntil.count)
+            let nudges = plan.map {
+                Reminder.followUp(dayKey: $0.dayKey, minute: $0.minute, attempt: $0.attempt, at: $0.fireDate,
+                                  list: $0.medicationIDs.compactMap { names[$0] }.joined(separator: "\n"))
+            }
+            await commit(pending: pending, adding: doses + nudges) {
+                $0.id.hasPrefix(Reminder.slotPrefix) || $0.id.hasPrefix(Reminder.followUpPrefix)
             }
         }
+    }
 
-        center.removePendingNotificationRequests(
-            withIdentifiers: pending.map(\.identifier).filter {
-                $0.hasPrefix(Self.slotPrefix) || $0.hasPrefix(Self.followUpPrefix)
-            })
+    /// Snooze replaces rather than stacks: it swaps out this slot's previous snooze (same identifier),
+    /// today's nudges for the dose, and today's one-off slot reminder if that would fire during the snooze.
+    func snooze(title: String, body: String, minute: Int, minutes: Int,
+                followUps: FollowUpSettings = .current) async {
+        await serialized { [self] in
+            let time = self.now()
+            let ends = time.addingTimeInterval(TimeInterval(max(minutes, 1) * 60))
+            let dayKey = FollowUpPlanner.dayKey(time, calendar: calendar)
+            let event = Reminder.event(dayKey: dayKey, minute: minute)
+            let pending = await center.pendingReminders()
 
-        let perDay = (1...7).map { ScheduleEngine.slots(for: specs, on: $0, meals: meals) }
-        var slotRequests = 0
-        if perDay.dropFirst().allSatisfy({ $0 == perDay[0] }) {
-            for slot in perDay[0] { await add(slot, weekday: nil, names: names) }
-            slotRequests = perDay[0].count
-        } else {
-            for (index, slots) in perDay.enumerated() {
-                for slot in slots { await add(slot, weekday: index + 1, names: names) }
-                slotRequests += slots.count
+            // Nudges count from when the snooze ends and stop before the next dose today.
+            let limit = nextDose(after: minute, on: time, in: pending)
+                ?? calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: time)) ?? ends
+            var nudges: [Reminder] = []
+            let attempts = followUps.enabled && followUps.intervalMinutes > 0
+                ? min(followUps.count, NotificationBudget.maxNudgesPerDose) : 0
+            for attempt in stride(from: 1, through: attempts, by: 1) {
+                let fire = ends.addingTimeInterval(TimeInterval(attempt * followUps.intervalMinutes * 60))
+                if fire < limit {
+                    nudges.append(.followUp(dayKey: dayKey, minute: minute, attempt: attempt, at: fire, list: body))
+                }
+            }
+
+            let snooze = Reminder(id: "\(Reminder.snoozePrefix)\(minute)", kind: .dose, trigger: .at(ends),
+                                  title: title, body: body, minute: minute, doseEvent: event)
+            let todaysSlot = "\(Reminder.slotPrefix)\(event)"
+            await commit(pending: pending, adding: [snooze] + nudges) {
+                $0.id.hasPrefix("\(Reminder.followUpPrefix)\(event)-") || ($0.id == todaysSlot && $0.sortDate < ends)
             }
         }
-
-        // Whatever is left of iOS's 64-notification cap (after slots and snooze reserve) goes to follow-ups.
-        let budget = max(0, Self.pendingLimit - slotRequests - Self.snoozeReserve)
-        let plan = FollowUpPlanner.plan(specs: specs, meals: meals, settings: followUps, resolved: resolved,
-                                        snoozeUntil: snoozeUntil, now: .now, budget: budget)
-        for followUp in plan {
-            let list = followUp.medicationIDs.compactMap { names[$0] }.joined(separator: "\n")
-            let id = "\(Self.followUpPrefix)\(followUp.dayKey)-\(followUp.minute)-\(followUp.attempt)"
-            await addFollowUp(id: id, at: followUp.fireDate, attempt: followUp.attempt, list: list, minute: followUp.minute)
-        }
     }
 
-    private func addFollowUp(id: String, at date: Date, attempt: Int, list: String, minute: Int) async {
-        let title = attempt == 1 ? "Missed dose?" : "Still not confirmed"
-        let content = Self.content(title: title, body: "You haven't confirmed:\n\(list)", minute: minute)
-        let components = Calendar.current.dateComponents([.year, .month, .day, .hour, .minute], from: date)
-        let trigger = UNCalendarNotificationTrigger(dateMatching: components, repeats: false)
-        try? await center.add(UNNotificationRequest(identifier: id, content: content, trigger: trigger))
-    }
-
-    private func removeTodaysFollowUps(minute: Int) async {
-        let prefix = "\(Self.followUpPrefix)\(FollowUpPlanner.dayKey(.now))-\(minute)-"
-        let pending = await center.pendingNotificationRequests()
-        center.removePendingNotificationRequests(withIdentifiers: pending.map(\.identifier).filter { $0.hasPrefix(prefix) })
-    }
-
-    private func add(_ slot: DoseSlot, weekday: Int?, names: [UUID: String]) async {
-        var components = DateComponents()
-        components.hour = slot.minute / 60
-        components.minute = slot.minute % 60
-        components.weekday = weekday
-        let body = slot.medicationIDs.compactMap { names[$0] }.joined(separator: "\n")
-        let content = Self.content(title: "Time for your medication", body: body, minute: slot.minute)
-        let trigger = UNCalendarNotificationTrigger(dateMatching: components, repeats: true)
-        let id = "\(Self.slotPrefix)\(weekday ?? 0)-\(slot.minute)"
-        try? await center.add(UNNotificationRequest(identifier: id, content: content, trigger: trigger))
-    }
-
-    func snooze(title: String, body: String, minute: Int, minutes: Int) async {
-        let content = Self.content(title: title, body: body, minute: minute)
-        let trigger = UNTimeIntervalNotificationTrigger(timeInterval: TimeInterval(max(minutes, 1) * 60), repeats: false)
-        // One snooze per slot; re-snoozing replaces the previous one.
-        try? await center.add(UNNotificationRequest(identifier: "\(Self.snoozePrefix)\(minute)",
-                                                    content: content, trigger: trigger))
-
-        // Push today's follow-ups back so they count from when the snooze ends.
-        await removeTodaysFollowUps(minute: minute)
-        let settings = FollowUpSettings.current
-        guard settings.enabled, settings.count > 0 else { return }
-        let snoozeEnds = Date().addingTimeInterval(TimeInterval(max(minutes, 1) * 60))
-        let dayKey = FollowUpPlanner.dayKey(.now)
-        for attempt in 1...settings.count {
-            let fire = snoozeEnds.addingTimeInterval(TimeInterval(attempt * settings.intervalMinutes * 60))
-            await addFollowUp(id: "\(Self.followUpPrefix)\(dayKey)-\(minute)-\(attempt)", at: fire,
-                              attempt: attempt, list: body, minute: minute)
-        }
-    }
-
-    /// Called when the patient confirms or skips a slot: drop its snooze and any delivered banner.
+    /// Called when the patient confirms or skips a slot: drop its snooze, today's nudges and any delivered banner.
     func clear(minute: Int) async {
-        center.removePendingNotificationRequests(withIdentifiers: ["\(Self.snoozePrefix)\(minute)"])
-        await removeTodaysFollowUps(minute: minute)
+        await serialized { [self] in
+            let event = Reminder.event(dayKey: FollowUpPlanner.dayKey(self.now(), calendar: calendar), minute: minute)
+            let pending = await center.pendingReminders()
+            await commit(pending: pending, adding: []) {
+                $0.id == "\(Reminder.snoozePrefix)\(minute)" || $0.id.hasPrefix("\(Reminder.followUpPrefix)\(event)-")
+            }
+            await center.removeDelivered(minute: minute)
+        }
+    }
+
+    /// The budget gate, and the only place requests are added. Removes first (including ids about to be
+    /// re-added), then adds, so the pending count never passes the cap, even mid-update.
+    private func commit(pending: [Reminder], adding new: [Reminder], removing shouldRemove: (Reminder) -> Bool) async {
+        let newIDs = Set(new.map(\.id))
+        let kept = NotificationBudget.admit(pending.filter { !shouldRemove($0) && !newIDs.contains($0.id) } + new)
+        let keptIDs = Set(kept.map(\.id))
+        center.removePending(ids: pending.map(\.id).filter { newIDs.contains($0) || !keptIDs.contains($0) })
+        for reminder in new where keptIDs.contains(reminder.id) { await center.add(reminder) }
+    }
+
+    /// Earliest pending dose reminder today for a slot later than `minute`.
+    private func nextDose(after minute: Int, on time: Date, in pending: [Reminder]) -> Date? {
+        let today = calendar.startOfDay(for: time)
+        return pending.compactMap { reminder -> Date? in
+            guard reminder.kind == .dose, !reminder.id.hasPrefix(Reminder.snoozePrefix), reminder.minute > minute else { return nil }
+            switch reminder.trigger {
+            case .daily(let m): return calendar.date(byAdding: .minute, value: m, to: today)
+            case .at(let date): return calendar.isDate(date, inSameDayAs: time) ? date : nil
+            }
+        }.min()
+    }
+
+    /// Runs scheduling operations one at a time, so two overlapping calls can't both read the same
+    /// pending list and together pass the cap.
+    private func serialized(_ operation: @escaping () async -> Void) async {
+        let task: Task<Void, Never> = lock.withLock {
+            let previous = tail
+            let next = Task { await previous?.value; await operation() }
+            tail = next
+            return next
+        }
+        await task.value
+    }
+}
+
+/// `ReminderCenter` backed by iOS. Only `NotificationScheduler.shared` holds one.
+final class SystemReminderCenter: ReminderCenter {
+    private let center = UNUserNotificationCenter.current()
+
+    func pendingReminders() async -> [Reminder] {
+        await center.pendingNotificationRequests().map(Reminder.init(request:))
+    }
+
+    func add(_ reminder: Reminder) async {
+        try? await center.add(reminder.request(calendar: .current))
+    }
+
+    func removePending(ids: [String]) {
+        guard !ids.isEmpty else { return }
+        center.removePendingNotificationRequests(withIdentifiers: ids)
+    }
+
+    func removeDelivered(minute: Int) async {
         let delivered = await center.deliveredNotifications()
         let ids = delivered
             .filter { ($0.request.content.userInfo["minute"] as? Int) == minute }
             .map(\.request.identifier)
         center.removeDeliveredNotifications(withIdentifiers: ids)
     }
+}
 
-    private static func content(title: String, body: String, minute: Int) -> UNMutableNotificationContent {
-        let c = UNMutableNotificationContent()
-        c.title = title
-        c.body = body
-        c.sound = .default
-        c.categoryIdentifier = categoryID
-        c.interruptionLevel = .timeSensitive
-        c.userInfo = ["minute": minute]
-        return c
+private extension Reminder {
+    init(request: UNNotificationRequest) {
+        let info = request.content.userInfo
+        let id = request.identifier
+        let legacyKind: Kind = id.hasPrefix(Reminder.slotPrefix) || id.hasPrefix(Reminder.snoozePrefix) ? .dose : .followUp
+        let trigger: Trigger
+        if let calendarTrigger = request.trigger as? UNCalendarNotificationTrigger, calendarTrigger.repeats {
+            let c = calendarTrigger.dateComponents
+            trigger = .daily(minute: (c.hour ?? 0) * 60 + (c.minute ?? 0))
+        } else {
+            let next = (request.trigger as? UNCalendarNotificationTrigger)?.nextTriggerDate()
+                ?? (request.trigger as? UNTimeIntervalNotificationTrigger)?.nextTriggerDate()
+            trigger = .at(next ?? .distantFuture)
+        }
+        self.init(id: id, kind: (info["kind"] as? Int).flatMap(Kind.init(rawValue:)) ?? legacyKind,
+                  trigger: trigger, title: request.content.title, body: request.content.body,
+                  minute: info["minute"] as? Int ?? 0, doseEvent: info["event"] as? String)
+    }
+
+    func request(calendar: Calendar) -> UNNotificationRequest {
+        let content = UNMutableNotificationContent()
+        content.title = title
+        content.body = body
+        content.sound = .default
+        content.categoryIdentifier = NotificationScheduler.categoryID
+        content.interruptionLevel = .timeSensitive
+        var info: [String: Any] = ["minute": minute, "kind": kind.rawValue]
+        if let doseEvent { info["event"] = doseEvent }
+        content.userInfo = info
+
+        let components: DateComponents
+        let repeats: Bool
+        switch trigger {
+        case .daily(let minute):
+            components = DateComponents(hour: minute / 60, minute: minute % 60)
+            repeats = true
+        case .at(let date):
+            components = calendar.dateComponents([.year, .month, .day, .hour, .minute, .second], from: date)
+            repeats = false
+        }
+        return UNNotificationRequest(identifier: id, content: content,
+                                     trigger: UNCalendarNotificationTrigger(dateMatching: components, repeats: repeats))
     }
 }
 
