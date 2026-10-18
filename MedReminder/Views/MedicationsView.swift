@@ -1,0 +1,124 @@
+import SwiftUI
+import SwiftData
+
+struct MedicationsView: View {
+    @Environment(\.modelContext) private var context
+    @Query(sort: \Medication.createdAt) private var meds: [Medication]
+    @State private var showAdd = false
+    @State private var editing: Medication?
+
+    private var active: [Medication] { meds.filter(\.isActive) }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    ForEach(active) { med in
+                        Button { editing = med } label: {
+                            VStack(alignment: .leading, spacing: Theme.Space.xs) {
+                                Text(med.displayName).font(Theme.Font.title).foregroundStyle(Theme.Palette.ink)
+                                Text(detail(med)).font(Theme.Font.caption).foregroundStyle(Theme.Palette.inkMuted)
+                            }
+                            .frame(minHeight: Theme.Size.touchMin, alignment: .leading)
+                        }
+                    }
+                    .onDelete(perform: delete)
+                } header: {
+                    Text("\(active.count) of \(ScheduleLimits.maxMedications) medications")
+                }
+
+                if !active.isEmpty {
+                    Section {
+                        NavigationLink("Weekly schedule") { WeeklyScheduleView() }
+                    }
+                }
+            }
+            .navigationTitle("Medications")
+            .toolbar {
+                ToolbarItem(placement: .primaryAction) {
+                    Button { showAdd = true } label: { Label("Add medication", systemImage: "plus") }
+                        .disabled(active.count >= ScheduleLimits.maxMedications)
+                }
+            }
+            .sheet(isPresented: $showAdd) { AddMedicationView() }
+            .sheet(item: $editing) { med in EditMedicationView(medication: med) }
+            .overlay {
+                if active.isEmpty {
+                    ContentUnavailableView("No medications", systemImage: "pills",
+                                           description: Text("Tap + to scan a prescription label."))
+                }
+            }
+        }
+    }
+
+    private func detail(_ med: Medication) -> String {
+        var parts = [med.frequency.summary]
+        if med.mealRelation != .none { parts.append(med.mealRelation.label.lowercased()) }
+        return parts.joined(separator: " · ")
+    }
+
+    private func delete(at offsets: IndexSet) {
+        for i in offsets { context.delete(active[i]) }
+        try? context.save()
+        Task { await Rescheduler.run(context) }
+    }
+}
+
+struct EditMedicationView: View {
+    @Environment(\.modelContext) private var context
+    @Environment(\.dismiss) private var dismiss
+    @Query private var meds: [Medication]
+    let medication: Medication
+    @State private var draft: MedicationDraft
+
+    init(medication: Medication) {
+        self.medication = medication
+        _draft = State(initialValue: MedicationDraft(medication: medication))
+    }
+
+    var body: some View {
+        NavigationStack {
+            MedicationFormView(
+                draft: $draft,
+                others: meds.filter { $0.isActive && $0.id != medication.id }.map(\.spec),
+                rawText: nil,
+                title: "Edit medication",
+                onCancel: { dismiss() },
+                onSave: {
+                    medication.apply(draft)
+                    try? context.save()
+                    Task { await Rescheduler.run(context) }
+                    dismiss()
+                })
+        }
+    }
+}
+
+struct WeeklyScheduleView: View {
+    @Query(filter: #Predicate<Medication> { $0.isActive }, sort: \Medication.createdAt) private var meds: [Medication]
+
+    var body: some View {
+        let byID = Dictionary(uniqueKeysWithValues: meds.map { ($0.id, $0) })
+        let specs = meds.map(\.spec)
+        let symbols = Calendar.current.weekdaySymbols
+        List {
+            ForEach(1...7, id: \.self) { weekday in
+                let slots = ScheduleEngine.slots(for: specs, on: weekday, meals: .current)
+                Section(symbols[weekday - 1]) {
+                    if slots.isEmpty {
+                        Text("Nothing scheduled").foregroundStyle(Theme.Palette.inkMuted)
+                    }
+                    ForEach(slots) { slot in
+                        VStack(alignment: .leading, spacing: Theme.Space.xs) {
+                            Text(slot.minute.clockString).font(Theme.Font.title)
+                            Text(slot.medicationIDs.compactMap { byID[$0]?.displayName }.joined(separator: ", "))
+                                .font(Theme.Font.caption).foregroundStyle(Theme.Palette.inkMuted)
+                        }
+                    }
+                }
+            }
+        }
+        .navigationTitle("Weekly schedule")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+}

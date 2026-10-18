@@ -1,0 +1,26 @@
+#!/bin/bash
+# RemindRx verification gate (PLAN.md §4).
+#   ./scripts/verify        Stage L: local source-level checks (scripts/verify.d/stage_l.py)
+#   ./scripts/verify --ci   Stage C: green GitHub Actions run for HEAD — not available yet (no repo; Stage B)
+# This VM cannot build or test iOS code. A pass here means "source checks passed",
+# never "builds" or "tests pass". On success the .claude/verify-ok marker is
+# refreshed for the require-verify hook; on failure it is deleted.
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+MARKER="$ROOT/.claude/verify-ok"
+rm -f "$MARKER"
+
+if [[ "${1:-}" == "--ci" ]]; then
+    echo "verify --ci: NOT AVAILABLE — no git repo / GitHub remote yet (PLAN.md Stage B)."
+    echo "No CI result exists for this tree; nothing is assumed."
+    exit 2
+fi
+
+# ---- STAGES ----
+python3 -I "$ROOT/scripts/verify.d/stage_l.py" "$ROOT"
+# ---- END STAGES ----
+
+mkdir -p "$(dirname "$MARKER")"
+touch "$MARKER"
+echo "verify: Stage L passed (source checks only; not built or tested — CI gate pending)"

@@ -1,0 +1,122 @@
+# MedReminder — Progress Tracker & Next Prompts for Claude
+
+Last updated: 2026-10-17 (Pengu, from Minh's uploaded DESIGN.md / README / project.yml / .gitignore + original prompt)
+
+## What this is
+Scan a prescription label → on-device OCR → parse frequency (QD/BID/TID/QID, every N hours, PRN, bedtime) + meal timing (before/after/with meals) → weekly reminder schedule → swipe to confirm each dose, with snooze + skip.
+
+**v1 limits:** 6 medications, 8 reminder time slots per day.
+**Future (from original prompt):** refill run-out = fillDate + quantityDispensed / dosesPerDay, alerts at run-out −7 and −5 days.
+
+## Status — what Claude has defined so far
+- [x] Project scaffold: XcodeGen `project.yml`, iOS 17.0, Swift 5.9, bundle `com.example.medreminder` (placeholder)
+- [x] Design system: `DESIGN.md` + `Theme.swift` tokens — Apple-calm, one blue accent, SF / Dynamic Type, 44pt targets, state never by color alone
+- [x] Scheduling core (pure): `Models/ScheduleEngine.swift` — frequency + meal relation + routine → slots; merges meds sharing a time
+- [x] Persistence: `Models/Models.swift` — SwiftData `Medication`, `DoseEvent`; already stores `quantityDispensed` + `fillDate` for refills
+- [x] Label reading: `TextRecognizer.swift` + `LabelInterpreter.swift` — VisionKit/Vision on-device, `RuleBasedInterpreter`, optional `RemoteInterpreter` via proxy (no API key in app)
+- [x] Reminders: `NotificationScheduler.swift` — **per slot, not per drug** (stays under iOS 64-pending limit: ≤56/week + 8 snooze buffer)
+- [x] UI described: Today (swipe-to-confirm), Medications, Weekly Schedule, Settings
+- [x] Safety rule in README: patient always reviews parsed result before saving; unreadable frequency forces manual choice
+- [x] CI described: `.github/workflows/ios.yml` builds + tests on macOS runner
+
+## Not yet verified / gaps Pengu flagged
+1. **No build proof yet** — no build log, test pass, or GitHub Actions run shared. Bundle ID is still `com.example.*` and signing team unset.
+2. **`.gitignore` risk** — it ignores `Config/Info.plist` and `Config/MedReminder.entitlements`, both referenced in `project.yml`. If those are hand-maintained, a fresh clone/CI will fail. Needs clarification or example templates committed.
+3. **Real-device flow untested** — camera scan (simulator has no camera), notification permission, time-sensitive entitlement, snooze rescheduling.
+4. **Refill alerts not built** — data fields exist, calculation + −7/−5 day notifications do not (Roadmap #1).
+5. **No app icon, onboarding, missed-dose follow-up, caregiver alerts, HealthKit** — Roadmap #2–3, not v1 blockers.
+6. **LLM interpreter** — keep OFF for v1. `LABEL_PROXY_URL` is empty for a reason: label text includes patient names; off-device needs privacy review.
+
+## Next steps — in this order
+
+### 1. Verify & stabilize the v1 build (do this first)
+### 2. Lock the safety core with tests (ScheduleEngine + sig parsing)
+### 3. Real-device end-to-end check (scan → schedule → notify → swipe/snooze)
+### 4. Build refill alerts (fields already in the model)
+### 5. Demo polish: icon, onboarding, empty states
+
+---
+
+## Copy-paste prompts for Claude
+
+### Prompt A — Verify & stabilize (send now)
+```
+Continue MedReminder. Before adding features, verify and stabilize v1:
+
+1. Run xcodegen generate, build for iOS 17, and run all tests. Report the exact result — build errors, warnings, and test counts. Fix errors only, no new features.
+2. Check the .gitignore problem: Config/Info.plist and Config/MedReminder.entitlements are gitignored but referenced in project.yml. If a fresh clone can't build, fix it — commit safe templates or generate them in project.yml, and explain which you chose.
+3. Confirm these invariants still hold and show me where in code each lives: max 6 medications, max 8 slots/day, notifications scheduled per slot (not per drug) staying under the 64 pending limit, and the patient-review screen is mandatory before a parsed label can be saved.
+4. Give me a short checklist I can run on a real iPhone: install, grant camera + notifications, scan/photo-pick a label, review, save, get a test reminder in 2 minutes, swipe-to-confirm, snooze, skip.
+
+Do not change the design tokens in DESIGN.md / Theme.swift, and do not enable the RemoteInterpreter / LABEL_PROXY_URL.
+```
+
+### Prompt A2 — Prep for GitHub (send with / right after Prompt A)
+```
+Prep MedReminder for GitHub — code only, no feature changes:
+1. Audit .gitignore and the repo contents: Swift sources, project.yml, DESIGN.md, README, tests, and .github/workflows belong in. XcodeGen-generated .xcodeproj, DerivedData, xcuserdata, signing certificates, provisioning profiles, API keys, and any real prescription label images/photos must stay OUT. Show me the final .gitignore and flag anything sensitive you find in the files.
+2. Resolve the Config/Info.plist + Config/MedReminder.entitlements question from Prompt A so a fresh private clone + GitHub Actions can build.
+3. Give me the exact terminal steps: git init, first commit, create a PRIVATE GitHub repo named medreminder-ios (GitHub CLI if available, otherwise web steps), add remote, push to main.
+4. After the push, confirm the GitHub Actions iOS workflow triggered and report its result.
+Do not make the repo public, and do not include my Apple ID, team ID, or any personal data in committed files — use placeholders and tell me where I'll fill them in locally.
+```
+
+## Naming (brainstorm 2026-10-17, undecided)
+Category is crowded with generic Dose/Pill names already in use — DoseSignal, DoseAlert, DoseMed, Dosecast, EveryDose, Pillo, ChronoPill, ScanMyPills, Cadence — so avoid Dose*/Pill*/ScanMy* (checked via web search 2026-10-17; not a trademark clearance).
+Top direction: **ClearSig** — "sig" is the pharmacy term for the directions on the label; tagline "Your label, made clear." Runners-up: SnapSig (scan + sig), LabelLoop, SigSimple. Working title stays MedReminder until Minh picks; App Store + trademark check required before committing.
+- 2026-10-17 addendum — Minh asked for "med" / "sync" options: exact **MedSync is a bad pick** despite being obvious — already a live medication app (AnonexApps LLC, incl. label scanning + refill tracking, medsynctracking.cloud), plus MediSync AI and others, AND "med sync" is the generic pharmacy term for aligning refills to one pickup day, so it's confusing and hard to own. New candidates: **SigSync** (sig + sync; no direct app hit in search — new top sync pick), **MedsInSync** (patient-friendly phrase, distinct from MedSync), ClearMed / MedClear (med + the ClearSig idea), MedLoop. SyncMeds/MedsSync are too close to MedSync.
+- 2026-10-17 addendum 2 — Minh asked for "alarm" / "reminder" names: that space is even more generic/taken — Med Reminder Pro, MedRemind, MedMinders, MedAlert, Pill Alarm (apps since 2018), DoseAlert all exist. Ownable hybrids: **RxAlarm** (clearest patient-facing alarm name), **SigAlarm**, **RemindRx / RxRemind**. Recommended strategy: don't put alarm/reminder in the brand — use the App Store subtitle for keywords, e.g. "SigSync: Medication Alarm & Reminder" or "RxAlarm: Scan, Schedule, Taken." Note the tone tension: "alarm" promises persistence but cuts against DESIGN.md's calm brand.
+- **DECIDED 2026-10-17 ~20:50 CDT: Minh picked RemindRx** as the working/chosen name (display: **RemindRx**, subtitle suggestion: "Scan your label. Never miss a dose."). Collision check same day: no live App Store app under that exact name found in web search, BUT prior uses exist — a defunct PersonalMD RemindRx reminder service (pager/PDA era, in a published book), a Devpost hackathon project named RemindRx with a very similar scan-label concept, a GitHub student RemindRX project, and RemindrX (different spelling, Telegram bot). So: usable as working title, NOT trademark-cleared. Formal App Store Connect name check + USPTO search still required before launch/public branding. Rename prompt for Claude = Prompt N below.
+
+### Prompt B — Safety-core tests
+```
+Add/complete unit tests for MedReminder's safety core only — ScheduleEngine and RuleBasedInterpreter.
+
+Cover: QD, BID, TID, QID, every 6/8/12 hours, bedtime, PRN (no scheduled slots), before/after/with meals mapped against a sample routine, two meds merging into one slot, the 8-slot/day cap, and an unreadable/ambiguous sig that must return "needs manual choice" rather than guessing.
+Each test: input sig text → expected slots. Report pass/fail counts. No UI changes.
+```
+
+### Prompt C — Notification audit
+```
+Audit NotificationScheduler in MedReminder end-to-end:
+- Re-schedule correctly when a med is added, edited, paused, or deleted (no orphan notifications).
+- Snooze schedules a one-off within the 8-notification buffer and doesn't exceed 64 pending total.
+- Taken/skip cancels or updates that slot's state for today without cancelling the repeating weekly slot.
+List every pending-notification scenario with its count, and fix any over-limit or orphan case you find. Report what you changed.
+```
+
+### Prompt D — Refill alerts (Roadmap #1, after A–C pass)
+```
+Implement refill alerts for MedReminder using the fields already stored (quantityDispensed, fillDate):
+runoutDate = fillDate + quantityDispensed / dosesPerDay (from the med's scheduled doses/day; PRN meds: skip with an explanatory note in UI, don't guess).
+Schedule local notifications at runout −7 days and −5 days, show days-remaining on the Medication detail screen, and recompute on edit/refill (new fillDate/quantity resets the alerts).
+Respect the notification budget, use Theme tokens only, add unit tests for the runout calculation (including quantity not divisible evenly, and a refill that moves the date). This is a reminder, not medical advice — keep that wording in the alert copy.
+```
+
+### Prompt E — Demo polish (last)
+```
+Polish MedReminder for a demo, no new medical logic:
+1. Simple app icon using the DESIGN.md palette (primary blue on canvas, pill/dose motif, no text).
+2. First-run onboarding (3 screens max): what it does, camera + notification permission priming, and "you always review the label before saving."
+3. Empty states for Today and Medications that use Theme tokens, Dynamic Type, and one primary action per screen.
+Report screenshots/descriptions of each. Don't add colors or fixed font sizes.
+```
+
+### Prompt N — Rename MedReminder → RemindRx (send after Prompt A/A2, or fold into A)
+```
+Rename the app from MedReminder to RemindRx everywhere, no behavior changes:
+1. Display name: RemindRx. Update project.yml (name, CFBundleDisplayName, targets/schemes), DESIGN.md title, README title, Theme/comments, and folder/target names if safe to do mechanically — if a folder/target rename risks breaking XcodeGen or tests, do the user-visible renames only and list what you left internal and why.
+2. Bundle ID: change com.example.medreminder to com.example.remindrx as a placeholder and clearly flag the one line I need to replace with my real reverse-domain prefix before signing.
+3. GitHub repo name in the README/A2 steps: remindrx-ios.
+4. App Store subtitle draft (30 chars max for the name field rules — keep name as just "RemindRx"): subtitle = "Scan your label, never miss a dose" — count it and trim if it exceeds the subtitle limit.
+5. Search the codebase for "MedReminder" afterward and report every remaining occurrence and whether it's intentional (internal) or missed.
+Run the build + tests after the rename and report the result.
+```
+
+## Decisions for Minh (not Claude)
+- Real bundle ID / signing team to replace `com.example.medreminder`
+- Test on his iPhone (camera + real notifications) vs CI-only for now
+- Whether refill alerts are the portfolio-demo endpoint, or if icon/onboarding matters first
+
+## Log
+- 2026-10-17: Project started with Claude from Minh's original prompt. Scaffold/README/DESIGN shared with Pengu; tracking started. Status: defined, not yet verified building.
