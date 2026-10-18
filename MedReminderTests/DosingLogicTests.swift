@@ -111,7 +111,8 @@ final class DoseAnchorTests: XCTestCase {
                              "lansoprazole", "Prevacid", "dexlansoprazole", "Dexilant", "rabeprazole", "Aciphex"]
 
     func testEveryLevothyroxineAndPPINameMatchesOneHourBeforeBreakfast() {
-        XCTAssertEqual(Set(SpecialTiming.allNames), Set(Self.tableNames.map { $0.lowercased() }))
+        // Prompt I grew the table (see SpecialTimingTests); every Prompt H name is still a before-breakfast entry.
+        XCTAssertTrue(Set(Self.tableNames.map { $0.lowercased() }).isSubset(of: SpecialTiming.names(.beforeBreakfast)))
         for name in Self.tableNames {
             for variant in [name, name.uppercased(), "\(name.capitalized) 40 mg DR"] {
                 let s = spec(.timesDaily(1), name: variant)
@@ -131,8 +132,9 @@ final class DoseAnchorTests: XCTestCase {
         XCTAssertEqual(SpecialTiming.match(name: "Synthroid")?.generic, "levothyroxine")
     }
 
-    func testLiothyronineAndAlendronateDoNotMatch() {
-        for name in ["Liothyronine", "LIOTHYRONINE SODIUM 25 MCG", "Cytomel", "Alendronate", "Fosamax",
+    /// Alendronate and Fosamax left this list in Prompt I, which adds them to the table on purpose.
+    func testLiothyronineDoesNotMatch() {
+        for name in ["Liothyronine", "LIOTHYRONINE SODIUM 25 MCG", "Cytomel",
                      "Metformin Hcl", "Levothyroxinex", ""] {
             XCTAssertNil(SpecialTiming.match(name: name), name)
         }
@@ -174,10 +176,11 @@ final class DoseAnchorTests: XCTestCase {
                     for relation in MealRelation.allCases {
                         for timeOfDay in DoseTimeOfDay.allCases {
                             for first in firstDoses {
-                                for name in ["", "Metformin", "Omeprazole"] {
+                                for name in ["", "Metformin", "Omeprazole", "Sucralfate"] {
                                     let s = spec(f, relation, first: first, timeOfDay: timeOfDay, name: name)
                                     let suggestion = ScheduleEngine.suggestion(for: s, meals: m)
-                                    let viaOverride = suggestion.notes.contains {
+                                    // Only the before-breakfast tier overrides; 1 hour before each meal is protected.
+                                    let viaOverride = ScheduleEngine.specialTimingApplies(s) && suggestion.notes.contains {
                                         if case .specialTiming = $0 { return true } else { return false }
                                     }
                                     for minute in suggestion.minutes where !viaOverride {

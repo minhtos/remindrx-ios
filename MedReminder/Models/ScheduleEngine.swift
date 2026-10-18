@@ -118,7 +118,8 @@ enum ScheduleError: LocalizedError, Equatable {
 /// Time precedence: custom times (the patient's, or clock times printed on the label) > meal-tied timing >
 /// strict interval math (every N hours, except every 12 hours) > anchor math on the first dose time.
 /// No suggested time lands in the sleep window, except an every-N-hours schedule (around the clock on
-/// purpose) and the special-timing override (1 hour before breakfast).
+/// purpose) and the special-timing override (1 hour before breakfast). The table's 1-hour-before-meals tier
+/// changes only the before-meal offset; its note-only tier changes nothing here.
 enum ScheduleEngine {
     static let beforeMealOffset = -30
     static let afterMealOffset = 30
@@ -136,6 +137,22 @@ enum ScheduleEngine {
         case .after: afterMealOffset
         case .with, .none: 0
         }
+    }
+
+    /// The meal offset for this medication: 1 hour before for a before-meals table entry, else the standard one.
+    private static func mealOffset(_ spec: MedicationSpec) -> Int {
+        if beforeMealsApplies(spec), let special = spec.specialTiming { return special.minutesFromMeal }
+        return mealOffset(spec.relation)
+    }
+
+    /// The table's before-meals tier (sucralfate, ampicillin, tetracycline) on a dose taken before meals.
+    static func beforeMealsApplies(_ spec: MedicationSpec) -> Bool {
+        spec.specialTiming?.rule == .beforeMeals && spec.relation == .before
+    }
+
+    private static func beforeMealsNote(_ spec: MedicationSpec) -> [DoseNote] {
+        guard beforeMealsApplies(spec), let special = spec.specialTiming else { return [] }
+        return [.specialTiming(generic: special.generic, reason: special.reason)]
     }
 
     /// Doses on a day the medication is taken.
@@ -167,10 +184,11 @@ enum ScheduleEngine {
         }
     }
 
-    /// The special-timing table sets a once-a-day morning dose that is not tied to a meal the label names
-    /// (before a meal is fine: it is the same advice). An evening or bedtime label keeps its own time.
+    /// The table's before-breakfast tier sets a once-a-day morning dose that is not tied to a meal the label
+    /// names (before a meal is fine: it is the same advice). An evening or bedtime label keeps its own time.
+    /// For a weekly pattern it sets the time of day only; the days stay the patient's anchor.
     static func specialTimingApplies(_ spec: MedicationSpec) -> Bool {
-        guard spec.specialTiming != nil, spec.timeOfDay == .morning else { return false }
+        guard spec.specialTiming?.rule == .beforeBreakfast, spec.timeOfDay == .morning else { return false }
         switch spec.frequency {
         case .timesDaily(1), .weekly: return spec.relation == .none || spec.relation == .before
         default: return false
@@ -180,7 +198,7 @@ enum ScheduleEngine {
     /// The suggested first dose time before any sleep-window shift (what the form's picker starts at).
     static func defaultFirstDose(_ spec: MedicationSpec, meals: MealTimes) -> Int {
         if specialTimingApplies(spec), let special = spec.specialTiming {
-            return wrap(meals.breakfast + special.minutesFromBreakfast)
+            return wrap(meals.breakfast + special.minutesFromMeal)
         }
         switch spec.frequency {
         case .everyHours: return meals.wake
@@ -227,7 +245,8 @@ enum ScheduleEngine {
             raw = spread(count: n, gap: n == 2 ? twiceDailyGap : threeTimesDailyGap,
                          anchor: spec.firstDoseMinute ?? meals.breakfast, window: window, notes: &notes)
         case .timesDaily(let n):
-            raw = mealTimed(n, offset: mealOffset(spec.relation), meals: meals)
+            raw = mealTimed(n, offset: mealOffset(spec), meals: meals)
+            if n <= 4 { notes += beforeMealsNote(spec) }        // 5+ a day spread evenly, not by meals
         }
 
         var result: [Int] = []
@@ -254,7 +273,10 @@ enum ScheduleEngine {
             protect = false         // 1 hour before breakfast wins, even before the patient's wake-up time
             return suggested
         }
-        if spec.relation != .none { return meals.breakfast + mealOffset(spec.relation) }
+        if spec.relation != .none {
+            notes += beforeMealsNote(spec)
+            return meals.breakfast + mealOffset(spec)
+        }
         if let declared = spec.firstDoseMinute { return declared }
         if spec.timeOfDay == .evening { notes.append(.evening) }
         return defaultFirstDose(spec, meals: meals)
