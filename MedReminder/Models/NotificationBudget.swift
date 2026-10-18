@@ -6,7 +6,7 @@ struct Reminder: Equatable {
     /// Priority under the budget, highest first. Lower tiers are deferred/dropped first.
     enum Kind: Int, Comparable {
         case dose = 0       // slot reminders and snoozes: never evicted
-        case refill = 1     // reserved for refill alerts (Roadmap #1, not built yet)
+        case refill = 1     // refill alerts, 7 and 5 days before runout (see RefillPlanner)
         case followUp = 2   // missed-dose nudges: first to go when the budget is tight
 
         static func < (a: Kind, b: Kind) -> Bool { a.rawValue < b.rawValue }
@@ -20,7 +20,11 @@ struct Reminder: Equatable {
     static let slotPrefix = "slot-"
     static let snoozePrefix = "snooze-"
     static let followUpPrefix = "followup-"
+    static let refillPrefix = "refill-"
     static let doseTitle = "Time for your medication"
+    static let refillTitle = "Time to plan a refill"
+    /// `minute` for reminders not tied to a dose slot, so slot-based clean-up never matches them.
+    static let noSlot = -1
 
     var id: String
     var kind: Kind
@@ -46,6 +50,14 @@ struct Reminder: Equatable {
                         title: attempt == 1 ? "Missed dose?" : "Still not confirmed",
                         body: "You haven't confirmed:\n\(list)", minute: minute, doseEvent: doseEvent)
     }
+
+    /// Stable per medication and alert ("refill-<id>-7", "refill-<id>-5"), so re-planning replaces
+    /// the previous request instead of adding another.
+    static func refill(medicationID: UUID, name: String, alert: RefillAlert) -> Reminder {
+        Reminder(id: "\(refillPrefix)\(medicationID.uuidString)-\(alert.daysBefore)", kind: .refill,
+                 trigger: .at(alert.fireDate), title: refillTitle,
+                 body: "\(name) — about \(alert.daysBefore) days left.", minute: noSlot, doseEvent: nil)
+    }
 }
 
 /// The only surface that touches the system notification center. `NotificationScheduler` is its
@@ -67,6 +79,8 @@ enum NotificationBudget {
 
     /// Never-evicted tier, worst case: every slot as a one-off across the horizon, plus one snooze per slot.
     static let maxDoseRequests = ScheduleLimits.maxSlotsPerDay * horizonDays + ScheduleLimits.maxSlotsPerDay
+    /// Refill tier, worst case: two alerts per medication. Doses + refills (32 + 12) still fit under `cap`.
+    static let maxRefillRequests = ScheduleLimits.maxMedications * RefillPlanner.alertDaysBefore.count
 
     /// Picks what stays pending. For a repeated id the later entry wins. Ranked dose > refill > follow-up,
     /// earliest first; follow-ups past `maxNudgesPerDose` for one dose event are dropped, then the list is
@@ -119,5 +133,14 @@ enum NotificationBudget {
             }
         }
         return result
+    }
+
+    /// Refill alerts still ahead of `now` for each medication; none for PRN, missing data or already run out.
+    static func refillReminders(supplies: [RefillSupply], now: Date, calendar: Calendar = .current) -> [Reminder] {
+        supplies.flatMap { supply in
+            RefillPlanner.alerts(supply, now: now, calendar: calendar).map {
+                Reminder.refill(medicationID: supply.medicationID, name: supply.name, alert: $0)
+            }
+        }
     }
 }

@@ -34,11 +34,13 @@ final class NotificationScheduler {
         UNUserNotificationCenter.current().setNotificationCategories([category])
     }
 
-    /// Replenishes the rolling horizon: rebuilds slot reminders and nudges, keeping pending snoozes.
-    /// `Rescheduler.run` calls it on launch, foreground, medication/settings edits and after dose actions.
+    /// Replenishes the rolling horizon: rebuilds slot reminders, refill alerts and nudges, keeping pending
+    /// snoozes. `Rescheduler.run` calls it on launch, foreground, medication/settings edits and after dose
+    /// actions, so a new fill date, quantity or frequency replaces the medication's old refill alerts.
     /// `names` maps medication id -> text shown in the notification body.
     func reschedule(specs: [MedicationSpec], names: [UUID: String], meals: MealTimes,
-                    followUps: FollowUpSettings, resolved: Set<ResolvedDose>) async {
+                    followUps: FollowUpSettings, resolved: Set<ResolvedDose>,
+                    refills supplies: [RefillSupply] = []) async {
         await serialized { [self] in
             let time = self.now()
             let pending = await center.pendingReminders()
@@ -57,18 +59,22 @@ final class NotificationScheduler {
                       let until = snoozeUntil[dose.minute] else { return true }
                 return dose.sortDate >= until
             }
+            let refills = NotificationBudget.refillReminders(supplies: supplies, now: time, calendar: calendar)
             var nudgeSettings = followUps
             nudgeSettings.count = min(followUps.count, NotificationBudget.maxNudgesPerDose)
             let plan = FollowUpPlanner.plan(specs: specs, meals: meals, settings: nudgeSettings, resolved: resolved,
                                             snoozeUntil: snoozeUntil, now: time, calendar: calendar,
                                             horizonDays: NotificationBudget.horizonDays,
-                                            budget: NotificationBudget.cap - doses.count - snoozeUntil.count)
+                                            budget: NotificationBudget.cap - doses.count - snoozeUntil.count
+                                                - refills.count)
             let nudges = plan.map {
                 Reminder.followUp(dayKey: $0.dayKey, minute: $0.minute, attempt: $0.attempt, at: $0.fireDate,
                                   list: $0.medicationIDs.compactMap { names[$0] }.joined(separator: "\n"))
             }
-            await commit(pending: pending, adding: doses + nudges) {
+            // Every refill request is rebuilt, so alerts of deleted, PRN or ran-out medications go too.
+            await commit(pending: pending, adding: doses + refills + nudges) {
                 $0.id.hasPrefix(Reminder.slotPrefix) || $0.id.hasPrefix(Reminder.followUpPrefix)
+                    || $0.id.hasPrefix(Reminder.refillPrefix)
             }
         }
     }
@@ -203,8 +209,12 @@ private extension Reminder {
         content.title = title
         content.body = body
         content.sound = .default
-        content.categoryIdentifier = NotificationScheduler.categoryID
-        content.interruptionLevel = .timeSensitive
+        if kind == .refill {
+            content.interruptionLevel = .active         // a heads-up, not a dose: no Snooze action
+        } else {
+            content.categoryIdentifier = NotificationScheduler.categoryID
+            content.interruptionLevel = .timeSensitive
+        }
         var info: [String: Any] = ["minute": minute, "kind": kind.rawValue]
         if let doseEvent { info["event"] = doseEvent }
         content.userInfo = info
@@ -258,6 +268,7 @@ enum Rescheduler {
             names: Dictionary(uniqueKeysWithValues: meds.map { ($0.id, $0.displayName) }),
             meals: .current,
             followUps: .current,
-            resolved: resolved)
+            resolved: resolved,
+            refills: meds.map(\.refillSupply))
     }
 }

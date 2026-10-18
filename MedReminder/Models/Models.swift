@@ -152,7 +152,7 @@ final class Medication {
     var customMinutes: [Int]
     var isActive: Bool
     var createdAt: Date
-    // Stored now so the planned refill alerts (7 and 5 days before runout) need no migration.
+    // Refill alerts (7 and 5 days before runout) are computed from these; see RefillPlanner.
     var quantityDispensed: Int?
     var fillDate: Date?
 
@@ -190,6 +190,11 @@ final class Medication {
     var spec: MedicationSpec {
         MedicationSpec(id: id, frequency: frequency, relation: mealRelation,
                        weekdays: Set(weekdays), customMinutes: customMinutes)
+    }
+
+    var refillSupply: RefillSupply {
+        RefillSupply(medicationID: id, name: displayName, frequency: frequency, weekdays: Set(weekdays),
+                     quantity: quantityDispensed, fillDate: fillDate)
     }
 }
 
@@ -267,5 +272,12 @@ struct MedicationDraft: Hashable {
         guard let frequency else { return nil }
         return MedicationSpec(id: id, frequency: frequency, relation: relation,
                               weekdays: weekdays, customMinutes: customMinutes)
+    }
+
+    /// Nil until a frequency has been chosen, for the same reason.
+    var refillSupply: RefillSupply? {
+        guard let frequency else { return nil }
+        return RefillSupply(medicationID: UUID(), name: name, frequency: frequency, weekdays: weekdays,
+                            quantity: quantity, fillDate: fillDate)
     }
 }

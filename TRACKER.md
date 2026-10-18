@@ -6,7 +6,7 @@ Last updated: 2026-10-17 (Pengu, from Minh's uploaded DESIGN.md / README / proje
 Scan a prescription label → on-device OCR → parse frequency (QD/BID/TID/QID, every N hours, PRN, bedtime) + meal timing (before/after/with meals) → weekly reminder schedule → swipe to confirm each dose, with snooze + skip.
 
 **v1 limits:** 6 medications, 8 reminder time slots per day.
-**Future (from original prompt):** refill run-out = fillDate + quantityDispensed / dosesPerDay, alerts at run-out −7 and −5 days.
+**Refill alerts (shipped 2026-10-18, Prompt D):** run-out = fillDate + floor(quantityDispensed / dosesPerDay) days, alerts at run-out −7 and −5 days.
 
 ## Status — what Claude has defined so far
 - [x] Project scaffold: XcodeGen `project.yml`, iOS 17.0, Swift 5.9, bundle `com.minhtos.remindrx` (prefix `com.minhtos`; was placeholder `com.example.medreminder` until Prompt N)
@@ -18,6 +18,7 @@ Scan a prescription label → on-device OCR → parse frequency (QD/BID/TID/QID,
 - [x] Label reading: `TextRecognizer.swift` + `LabelInterpreter.swift` — VisionKit/Vision on-device, `RuleBasedInterpreter`, optional `RemoteInterpreter` via proxy (no API key in app)
 - [x] Reminders: `NotificationScheduler.swift` — **per slot, not per drug**, rolling 3-day horizon (≤ 24 dose requests) replenished on launch/foreground/edits/dose actions
 - [x] Notification budget (branch `fix/notification-budget`, 2026-10-18): one gate (`NotificationScheduler.commit` + `Models/NotificationBudget.swift`) caps pending requests at **60** (iOS limit 64). Priority: dose reminders + snoozes never evicted (worst case 32) > refill tier (reserved, not built) > missed-dose nudges (max 2 per dose, deferred first). Snooze swaps the slot's pending requests instead of stacking. Worst-case tests in `NotificationBudgetTests`. Source-checked only (Stage L) — CI build/test still owed.
+- [x] Refill alerts (branch `feature/refill-alerts`, 2026-10-18, Prompt D / Roadmap #1): pure `Models/RefillPlanner.swift` — doses/day averaged over scheduled weekdays (times daily n, every N hours = 24/N, bedtime = 1), days of supply **always rounded down** (partial day never counts), runout = fill date + days. Alerts at runout −7 / −5 days (10:00) go through the existing `commit` gate in the refill tier (≤ 12, doses still never evicted); ids `refill-<med id>-7/-5`, rebuilt on every `Rescheduler.run`, so edits/refills replace rather than duplicate. No alerts for PRN, missing quantity/fill date, or already run out; only future alerts when already inside the window. Medications list + edit screen show days left / ran out / what's missing (icon + text). Form gained quantity + fill-date fields. Tests: `RefillPlannerTests`, `RefillSchedulingTests`. Source-checked only (Stage L) — CI build/test still owed.
 - [x] UI described: Today (swipe-to-confirm), Medications, Weekly Schedule, Settings
 - [x] Safety rule in README: patient always reviews parsed result before saving; unreadable frequency forces manual choice
 - [x] CI described: `.github/workflows/ios.yml` builds + tests on macOS runner
@@ -26,7 +27,7 @@ Scan a prescription label → on-device OCR → parse frequency (QD/BID/TID/QID,
 1. **No build proof yet** — no build log, test pass, or GitHub Actions run shared. Bundle ID is `com.minhtos.remindrx`; signing team unset.
 2. **`.gitignore` risk** — it ignores `Config/Info.plist` and `Config/MedReminder.entitlements`, both referenced in `project.yml`. If those are hand-maintained, a fresh clone/CI will fail. Needs clarification or example templates committed.
 3. **Real-device flow untested** — camera scan (simulator has no camera), notification permission, time-sensitive entitlement, snooze rescheduling.
-4. **Refill alerts not built** — data fields exist, calculation + −7/−5 day notifications do not (Roadmap #1).
+4. ~~Refill alerts not built~~ — built on `feature/refill-alerts` (see Status); CI run still owed.
 5. **No app icon, onboarding, missed-dose follow-up, caregiver alerts, HealthKit** — Roadmap #2–3, not v1 blockers.
 6. **LLM interpreter** — keep OFF for v1. `LABEL_PROXY_URL` is empty for a reason: label text includes patient names; off-device needs privacy review.
 
@@ -35,7 +36,7 @@ Scan a prescription label → on-device OCR → parse frequency (QD/BID/TID/QID,
 ### 1. Verify & stabilize the v1 build (do this first)
 ### 2. Lock the safety core with tests (ScheduleEngine + sig parsing)
 ### 3. Real-device end-to-end check (scan → schedule → notify → swipe/snooze)
-### 4. Build refill alerts (fields already in the model)
+### 4. ~~Build refill alerts~~ — done (2026-10-18, `feature/refill-alerts`)
 ### 5. Demo polish: icon, onboarding, empty states
 
 ---
@@ -88,7 +89,7 @@ Audit NotificationScheduler in MedReminder end-to-end:
 List every pending-notification scenario with its count, and fix any over-limit or orphan case you find. Report what you changed.
 ```
 
-### Prompt D — Refill alerts (Roadmap #1, after A–C pass)
+### Prompt D — Refill alerts (Roadmap #1, after A–C pass) — DONE 2026-10-18 on `feature/refill-alerts`
 ```
 Implement refill alerts for MedReminder using the fields already stored (quantityDispensed, fillDate):
 runoutDate = fillDate + quantityDispensed / dosesPerDay (from the med's scheduled doses/day; PRN meds: skip with an explanatory note in UI, don't guess).
@@ -124,3 +125,4 @@ Run the build + tests after the rename and report the result.
 ## Log
 - 2026-10-17: Project started with Claude from Minh's original prompt. Scaffold/README/DESIGN shared with Pengu; tracking started. Status: defined, not yet verified building.
 - 2026-10-17: Prompt N rename on branch `rename/remindrx` (see Status). Display name RemindRx, bundle `com.minhtos.remindrx`, subtitle "Scan labels, never miss a dose" recorded (store metadata only). Stage L passes; CI not yet run.
+- 2026-10-18: Prompt D refill alerts on branch `feature/refill-alerts` (see Status). Stage L only; CI build/test still owed.
