@@ -1,4 +1,4 @@
-# MedReminder — Progress Tracker & Next Prompts for Claude
+# RemindRx — Progress Tracker & Next Prompts for Claude
 
 Last updated: 2026-10-17 (Pengu, from Minh's uploaded DESIGN.md / README / project.yml / .gitignore + original prompt)
 
@@ -9,7 +9,9 @@ Scan a prescription label → on-device OCR → parse frequency (QD/BID/TID/QID,
 **Future (from original prompt):** refill run-out = fillDate + quantityDispensed / dosesPerDay, alerts at run-out −7 and −5 days.
 
 ## Status — what Claude has defined so far
-- [x] Project scaffold: XcodeGen `project.yml`, iOS 17.0, Swift 5.9, bundle `com.example.medreminder` (placeholder)
+- [x] Project scaffold: XcodeGen `project.yml`, iOS 17.0, Swift 5.9, bundle `com.minhtos.remindrx` (prefix `com.minhtos`; was placeholder `com.example.medreminder` until Prompt N)
+- [x] Prompt N rename (branch `rename/remindrx`, 2026-10-17): user-visible name → **RemindRx** (display name, camera prompt, Settings About text, limit error text, README/DESIGN titles, XcodeGen project name → `RemindRx.xcodeproj`); bundle ID `com.minhtos.remindrx`. Internal names deliberately kept: `MedReminder/` + `MedReminderTests/` dirs, target + scheme `MedReminder`, `MedReminderApp`, `@testable import MedReminder`, `Config/MedReminder.entitlements`. Scheme kept so CI (`-scheme MedReminder`) is unchanged; if CI disagrees with the project rename, revert that part. Source-checked only (Stage L) — CI build/test still owed.
+- App Store subtitle (store metadata only, not in source): **"Scan labels, never miss a dose"** — 30 chars, exactly at the 30-char limit
 - [x] Design system: `DESIGN.md` + `Theme.swift` tokens — Apple-calm, one blue accent, SF / Dynamic Type, 44pt targets, state never by color alone
 - [x] Scheduling core (pure): `Models/ScheduleEngine.swift` — frequency + meal relation + routine → slots; merges meds sharing a time
 - [x] Persistence: `Models/Models.swift` — SwiftData `Medication`, `DoseEvent`; already stores `quantityDispensed` + `fillDate` for refills
@@ -20,7 +22,7 @@ Scan a prescription label → on-device OCR → parse frequency (QD/BID/TID/QID,
 - [x] CI described: `.github/workflows/ios.yml` builds + tests on macOS runner
 
 ## Not yet verified / gaps Pengu flagged
-1. **No build proof yet** — no build log, test pass, or GitHub Actions run shared. Bundle ID is still `com.example.*` and signing team unset.
+1. **No build proof yet** — no build log, test pass, or GitHub Actions run shared. Bundle ID is `com.minhtos.remindrx`; signing team unset.
 2. **`.gitignore` risk** — it ignores `Config/Info.plist` and `Config/MedReminder.entitlements`, both referenced in `project.yml`. If those are hand-maintained, a fresh clone/CI will fail. Needs clarification or example templates committed.
 3. **Real-device flow untested** — camera scan (simulator has no camera), notification permission, time-sensitive entitlement, snooze rescheduling.
 4. **Refill alerts not built** — data fields exist, calculation + −7/−5 day notifications do not (Roadmap #1).
@@ -114,9 +116,10 @@ Run the build + tests after the rename and report the result.
 ```
 
 ## Decisions for Minh (not Claude)
-- Real bundle ID / signing team to replace `com.example.medreminder`
+- ~~Real bundle ID~~ — decided: `com.minhtos.remindrx`. Signing team still to set locally (never committed)
 - Test on his iPhone (camera + real notifications) vs CI-only for now
 - Whether refill alerts are the portfolio-demo endpoint, or if icon/onboarding matters first
 
 ## Log
 - 2026-10-17: Project started with Claude from Minh's original prompt. Scaffold/README/DESIGN shared with Pengu; tracking started. Status: defined, not yet verified building.
+- 2026-10-17: Prompt N rename on branch `rename/remindrx` (see Status). Display name RemindRx, bundle `com.minhtos.remindrx`, subtitle "Scan labels, never miss a dose" recorded (store metadata only). Stage L passes; CI not yet run.

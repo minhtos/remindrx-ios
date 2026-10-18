@@ -13,7 +13,7 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 APP, TESTS = 'MedReminder', 'MedReminderTests'   # Stage D (rename) updates these
-ALLOWED_BUNDLE_PREFIXES = ('com.example.',)      # replace once Minh supplies his prefix
+ALLOWED_BUNDLE_PREFIXES = ('com.minhtos.',)      # Minh's real prefix (Prompt N)
 SKIP_DIRS = {'.git', '.work', '.claude', 'DerivedData', '.build', '__pycache__'}
 
 
@@ -376,7 +376,7 @@ def check_project_yml(root, rep):
     if not (prefix + '.').startswith(ALLOWED_BUNDLE_PREFIXES):
         bad.append(f'bundleIdPrefix={prefix}')
     rep.add('FAIL' if bad else 'PASS', 'project.yml: bundle IDs use allowed prefix',
-            f'bad: {bad}' if bad else f'{bundles} + bundleIdPrefix {prefix} (placeholder; Minh replaces)')
+            f'bad: {bad}' if bad else f'{bundles} + bundleIdPrefix {prefix}')
 
     # Config/ decision (IMPORT.md): Info.plist + entitlements are XcodeGen-generated and gitignored.
     app = targets.get(APP, {})
