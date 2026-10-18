@@ -59,7 +59,7 @@ struct SettingsView: View {
                 }
 
                 Section("About") {
-                    Text("MedReminder helps you remember your medications. It does not give medical advice. Always follow your prescriber's and pharmacist's instructions.")
+                    Text("RemindRx helps you remember your medications. It does not give medical advice. Always follow your prescriber's and pharmacist's instructions.")
                         .font(Theme.Font.caption).foregroundStyle(Theme.Palette.inkMuted)
                 }
             }
