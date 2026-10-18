@@ -18,9 +18,10 @@ Set your signing team, bundle id (`project.yml`), then run on a **real device** 
 | Scheduling core (pure) | `Models/ScheduleEngine.swift` | frequency + meal relation + routine → reminder minutes; merges drugs sharing a time into one *slot*; enforces limits |
 | Persistence | `Models/Models.swift` | SwiftData `Medication`, `DoseEvent`; `quantityDispensed` + `fillDate` drive refill alerts, `refillsRemaining` drives the renewal ladder |
 | Refill run-out (pure) | `Models/RefillPlanner.swift` | doses/day → days of supply (rounded down) → runout date → alert dates at runout − 7 and − 5 days; renewal alert at runout − 10 / − 14 days when no refills are left |
+| Refill sync (pure) | `Models/SyncPlanner.swift` | one pickup date for every scheduled medication: per-medication gap, pharmacy short-fill size, pharmacist summary, alert anchor |
 | Label reading | `Services/TextRecognizer.swift`, `LabelInterpreter.swift` | VisionKit scanner + Vision OCR (on-device) → `RuleBasedInterpreter`; optional `RemoteInterpreter` (LLM via your proxy) |
 | Reminders | `Services/NotificationScheduler.swift`, `Models/NotificationBudget.swift` | one notification per slot over a rolling 3-day horizon, snooze action, missed-dose nudges, refill alerts; one budget gate (≤ 60 pending) |
-| UI | `Views/`, `Design/Theme.swift`, `DESIGN.md` | Today (swipe to confirm), Medications (with days of supply and refills left; Mark refilled, new-bottle rescan), Weekly schedule, Settings |
+| UI | `Views/`, `Design/Theme.swift`, `DESIGN.md` | Today (swipe to confirm), Medications (with days of supply and refills left; Mark refilled, new-bottle rescan), Weekly schedule, Refill sync, Settings |
 
 ### Why notifications are per slot
 iOS keeps only 64 pending local notifications and silently drops the furthest-out ones beyond that. 6 drugs × 8 times × 7 days would be 336, so reminders are per *time slot* (≤ 8/day). That is also why the cap is 8 slots/day.
@@ -29,7 +30,7 @@ iOS keeps only 64 pending local notifications and silently drops the furthest-ou
 RemindRx holds itself to **60 pending requests** (`NotificationBudget.cap`), below iOS's 64, so iOS never has to drop anything. Every add goes through one gate, `NotificationScheduler.commit`, which ranks requests by tier and cuts at 60:
 
 1. **Dose reminders** (slot reminders and snoozes) — never evicted. A slot identical on every weekday is one daily repeating request; any other slot is scheduled as one-offs for the next **3 days** only. Worst case 8 × 3 + 8 snoozes = 32.
-2. **Refill alerts** — at most 2 per medication (worst case 6 × 2 = 12), plus at most 1 renewal alert per medication (6); doses + refill tier (32 + 18 = 50) always fit under 60. See [Refill alerts](#refill-alerts) and [Renewal ladder](#renewal-ladder-and-new-bottle-rescan).
+2. **Refill alerts** — at most 2 per medication (worst case 6 × 2 = 12), plus at most 1 renewal alert per medication (6); doses + refill tier (32 + 18 = 50) always fit under 60, with or without [Refill sync](#refill-sync). See [Refill alerts](#refill-alerts) and [Renewal ladder](#renewal-ladder-and-new-bottle-rescan).
 3. **Missed-dose nudges** — at most 2 per dose, nearest first; the first to be deferred when the budget is tight. Deferred nudges are planned again on the next replenish.
 
 The horizon is replenished by `Rescheduler.run`: app launch, every return to the foreground, medication and settings edits, and after each confirm/skip/snooze. Snoozing replaces rather than stacks: the slot's previous snooze and that dose's nudges are swapped out (same identifiers), and so is today's one-off slot reminder if it would fire during the snooze. Known limit: a weekday-specific schedule runs out after 3 days if the app is never opened; daily schedules repeat and never run out.
@@ -55,6 +56,20 @@ The Medications list and the medication's edit screen show the estimate ("About 
 
 Refills left is shown under the supply estimate ("2 refills left" / "No refills left — renewal needed", icon + text).
 
+### Refill sync
+Medications → **Refill sync** lines every scheduled medication up to **one pickup date**. `SyncPlanner` (pure) does the math; the screen shows it.
+
+- **Sync date.** Suggested: the earliest upcoming runout among the medications that can sync. Or the patient picks a day of the month (1–28); the sync date is its next occurrence (today counts). The choice is stored in UserDefaults (`refillSync.enabled`, `refillSync.dayOfMonth`, via `@AppStorage`).
+- **Per medication:** current runout, gap to the sync date, and what to do:
+  - runs out **before** the sync date by *N* days → "Ask your pharmacy for a short fill of about *N* days (*M* doses) to reach your sync date." The runout day is the first day without medication, so the short fill is exactly the gap; doses = gap × doses/day, **rounded up** so the patient is never a dose short.
+  - runs out **on** the sync date (gap 0) → refill as usual that day, no short fill.
+  - runs out **after** → refill early on the sync date.
+- **Safety law.** Alignment only ever comes from a pharmacy short fill or an early refill. The app never extends a countdown past a runout and never suggests stretching, skipping or spacing out doses; a test sweeps many plans to check that runout + short fill always reaches the sync date and that no wording suggests otherwise.
+- **Eligibility.** As-needed (PRN) medications are left out (same note as refill alerts). Medications missing the quantity or fill date are left out with a note naming what is missing; one that already ran out is left out until it is refilled. Medications with 0 refills left are included but flagged "Renewal needed first".
+- **For your pharmacist:** a plain-language summary of the plan on screen, shareable through the system share sheet.
+- **Alerts** (only while "Use this date for refill alerts" is on): the − 7 / − 5 refill alerts and the renewal ladder alert of each synced medication count back from the sync date instead of its own runout, **except** for a medication that runs out before the sync date: its alerts keep counting back from its own runout (the short fill has to be picked up by then), and their text asks for the short fill. So alerts can only move earlier, never past a runout. Same identifiers (`refill-<id>-7` / `-5` / `-renewal`), same refill tier, same `commit` gate, same per-medication counts (worst case still 32 + 12 + 6 = 50 ≤ 60). Dose reminders don't change. Every replenish recomputes the plan, so medications added later join it, and turning sync off restores per-medication alerts exactly.
+- **Known limit:** "Mark refilled" records the new bottle only and doesn't count tablets left in the old one, so a short fill picked up before the runout can make the estimated runout come a little early (the safe direction).
+
 ### AI interpretation
 Default is a rule-based parser that handles common sig phrasing (BID/TID/QID, "every N hours", bedtime, PRN, before/after/with meals). To use an LLM, host a small endpoint and set `LABEL_PROXY_URL` in `project.yml` (contract in `RemoteInterpreter`). Never embed an API key in the app. Labels contain patient names, so sending text off-device needs a privacy review (and a BAA if you are a covered entity).
 
@@ -62,6 +77,6 @@ Default is a rule-based parser that handles common sig phrasing (BID/TID/QID, "e
 The patient **always reviews the parsed result** before saving; unreadable frequencies force a manual choice. This is a reminder tool, not medical advice.
 
 ## Roadmap
-1. ~~Refill alerts~~ — shipped (see [Refill alerts](#refill-alerts)). ~~Renewal ladder + new-bottle rescan~~ — built on `feature/renewal-ladder` (see [Renewal ladder](#renewal-ladder-and-new-bottle-rescan)).
+1. ~~Refill alerts~~ — shipped (see [Refill alerts](#refill-alerts)). ~~Renewal ladder + new-bottle rescan~~ — built on `feature/renewal-ladder` (see [Renewal ladder](#renewal-ladder-and-new-bottle-rescan)). ~~Refill sync~~ — built on `feature/refillsync`, stacked on `feature/renewal-ladder` (see [Refill sync](#refill-sync)).
 2. Missed-dose follow-up nags, caregiver notifications.
 3. App icon, onboarding, localization, HealthKit/Medications integration.

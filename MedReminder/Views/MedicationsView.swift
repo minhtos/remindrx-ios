@@ -37,6 +37,7 @@ struct MedicationsView: View {
                 if !active.isEmpty {
                     Section {
                         NavigationLink("Weekly schedule") { WeeklyScheduleView() }
+                        NavigationLink("Refill sync") { RefillSyncView() }
                     }
                 }
             }
