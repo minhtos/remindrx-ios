@@ -90,6 +90,28 @@ struct MedicationFormView: View {
                 }
             }
 
+            if let supply = draft.refillSupply {
+                Section {
+                    TextField("Quantity dispensed", value: $draft.quantity, format: .number)
+                        .keyboardType(.numberPad)
+                    if draft.fillDate != nil {
+                        DatePicker("Fill date", selection: fillDateBinding, displayedComponents: .date)
+                        Button("Remove fill date") { draft.fillDate = nil }
+                            .frame(minHeight: Theme.Size.touchMin)
+                    } else {
+                        Button("Add fill date") { draft.fillDate = Calendar.current.startOfDay(for: .now) }
+                            .frame(minHeight: Theme.Size.touchMin)
+                    }
+                    RefillStatusView(status: RefillPlanner.status(supply, now: .now))
+                } header: {
+                    Text("Supply")
+                } footer: {
+                    if supply.frequency != .asNeeded {
+                        Text("Estimated from the quantity and your schedule, counting whole days only. Refill alerts come 7 and 5 days before you run out. This is a reminder, not medical advice.")
+                    }
+                }
+            }
+
             if draft.needsLabelConfirmation {
                 Section {
                     Toggle("I have checked these details against my label", isOn: $draft.confirmedAgainstLabel)
@@ -144,6 +166,10 @@ struct MedicationFormView: View {
     private var countBinding: Binding<Int> {
         Binding(get: { draft.frequency?.value ?? 1 },
                 set: { value in draft.frequency = draft.frequency.map { Frequency.make($0.kind, value: value) } })
+    }
+
+    private var fillDateBinding: Binding<Date> {
+        Binding(get: { draft.fillDate ?? .now }, set: { draft.fillDate = Calendar.current.startOfDay(for: $0) })
     }
 
     private func minuteBinding(_ i: Int) -> Binding<Date> {

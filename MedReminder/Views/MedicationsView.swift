@@ -18,6 +18,8 @@ struct MedicationsView: View {
                             VStack(alignment: .leading, spacing: Theme.Space.xs) {
                                 Text(med.displayName).font(Theme.Font.title).foregroundStyle(Theme.Palette.ink)
                                 Text(detail(med)).font(Theme.Font.caption).foregroundStyle(Theme.Palette.inkMuted)
+                                RefillStatusView(status: RefillPlanner.status(med.refillSupply, now: .now),
+                                                 font: Theme.Font.caption)
                             }
                             .frame(minHeight: Theme.Size.touchMin, alignment: .leading)
                         }
