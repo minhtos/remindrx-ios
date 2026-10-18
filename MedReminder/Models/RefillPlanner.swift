@@ -9,6 +9,7 @@ struct RefillSupply: Equatable {
     var weekdays: Set<Int>          // 1 = Sunday ... 7 = Saturday (Calendar convention)
     var quantity: Int?              // quantity dispensed
     var fillDate: Date?
+    var refillsRemaining: Int? = nil    // nil = unknown; 0 = renewal needed (see the renewal ladder)
 }
 
 /// Where a medication's supply stands today.
@@ -36,6 +37,12 @@ enum RefillPlanner {
     static let alertDaysBefore = [7, 5]
     /// Refill alerts fire at 10:00, a calm daytime hour away from typical dose times.
     static let alertMinute = 10 * 60
+
+    /// Renewal ladder: with no refills left, one extra "start renewal" alert comes before the -7/-5 ones,
+    /// earlier for longer scripts. Days of supply up to this count as a ~30-day script, above it ~90-day.
+    static let thirtyDayScriptMaxDays = 45
+    static let renewalDaysBeforeThirtyDay = 10
+    static let renewalDaysBeforeNinetyDay = 14
 
     /// Average doses per day over the week, as whole-number numerator and denominator.
     /// timesDaily(n) = n x active/7, everyHours(h) = 24/h x active/7, bedtime = 1 x active/7.
@@ -86,11 +93,50 @@ enum RefillPlanner {
     /// quantity or fill date gets none.
     static func alerts(_ supply: RefillSupply, now: Date, calendar: Calendar = .current) -> [RefillAlert] {
         guard case .remaining(_, let runout) = status(supply, now: now, calendar: calendar) else { return [] }
-        return alertDaysBefore.compactMap { before in
-            guard let day = calendar.date(byAdding: .day, value: -before, to: runout),
-                  let fire = calendar.date(byAdding: .minute, value: alertMinute, to: day),
-                  fire > now else { return nil }
-            return RefillAlert(daysBefore: before, fireDate: fire)
+        return alertDaysBefore.compactMap { futureAlert(daysBefore: $0, runout: runout, now: now, calendar: calendar) }
+    }
+
+    // MARK: Renewal ladder
+
+    /// Days before runout for the "start renewal" alert: 10 for a ~30-day script, 14 for a ~90-day one.
+    static func renewalDaysBefore(daysSupply: Int) -> Int {
+        daysSupply <= thirtyDayScriptMaxDays ? renewalDaysBeforeThirtyDay : renewalDaysBeforeNinetyDay
+    }
+
+    /// The "start renewal" alert, only when no refills are left (refillsRemaining == 0; unknown counts as
+    /// "not needed") and under the same rules as refill alerts: none for PRN, missing data or already run
+    /// out, and never past-dated. It is in addition to the -7/-5 alerts, which stay as order reminders.
+    static func renewalAlert(_ supply: RefillSupply, now: Date, calendar: Calendar = .current) -> RefillAlert? {
+        guard supply.refillsRemaining == 0,
+              case .remaining(_, let runout) = status(supply, now: now, calendar: calendar),
+              let quantity = supply.quantity,
+              let days = daysSupply(quantity: quantity, frequency: supply.frequency, weekdays: supply.weekdays)
+        else { return nil }
+        return futureAlert(daysBefore: renewalDaysBefore(daysSupply: days), runout: runout, now: now, calendar: calendar)
+    }
+
+    /// Refills left after one is used: one fewer, never below 0; unknown stays unknown.
+    static func refillsAfterRefill(_ refills: Int?) -> Int? {
+        refills.map { max($0 - 1, 0) }
+    }
+
+    /// Whether the medication should prompt "New bottle? Scan it": after a refill that used up a prescription
+    /// with no refills left (`reviewPending`), or once it is at runout (runs out today, or ran out) with none left.
+    static func offersNewBottleScan(_ supply: RefillSupply, reviewPending: Bool, now: Date,
+                                    calendar: Calendar = .current) -> Bool {
+        if reviewPending { return true }
+        guard supply.refillsRemaining == 0 else { return false }
+        switch status(supply, now: now, calendar: calendar) {
+        case .remaining(0, _), .ranOut: return true
+        default: return false
         }
+    }
+
+    /// `daysBefore` runout at `alertMinute`, or nil if that time is not after `now` (alerts are never sent late).
+    private static func futureAlert(daysBefore: Int, runout: Date, now: Date, calendar: Calendar) -> RefillAlert? {
+        guard let day = calendar.date(byAdding: .day, value: -daysBefore, to: runout),
+              let fire = calendar.date(byAdding: .minute, value: alertMinute, to: day),
+              fire > now else { return nil }
+        return RefillAlert(daysBefore: daysBefore, fireDate: fire)
     }
 }

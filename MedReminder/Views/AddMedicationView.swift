@@ -3,10 +3,15 @@ import SwiftData
 import PhotosUI
 import VisionKit
 
+/// Adds a medication from a scan (or manual entry). With `updating`, it is the rescan of that medication's
+/// new bottle instead: the same scan -> review -> confirm flow, but Save updates the existing record.
 struct AddMedicationView: View {
     @Environment(\.modelContext) private var context
     @Environment(\.dismiss) private var dismiss
     @Query(filter: #Predicate<Medication> { $0.isActive }) private var meds: [Medication]
+
+    private let updating: Medication?
+    private let onUpdated: () -> Void
 
     @State private var draft: MedicationDraft?
     @State private var rawText = ""
@@ -15,14 +20,20 @@ struct AddMedicationView: View {
     @State private var isProcessing = false
     @State private var errorMessage: String?
 
+    init(updating: Medication? = nil, onUpdated: @escaping () -> Void = {}) {
+        self.updating = updating
+        self.onUpdated = onUpdated
+    }
+
     var body: some View {
         NavigationStack {
             if let binding = Binding($draft) {
                 MedicationFormView(
                     draft: binding,
-                    others: meds.map(\.spec),
+                    others: meds.filter { $0.id != updating?.id }.map(\.spec),
                     rawText: rawText.isEmpty ? nil : rawText,
-                    title: "Review medication",
+                    title: updating == nil ? "Review medication" : "Review new bottle",
+                    changes: updating.map { binding.wrappedValue.changes(from: MedicationDraft(medication: $0)) },
                     onCancel: { dismiss() },
                     onSave: save)
             } else {
@@ -63,16 +74,18 @@ struct AddMedicationView: View {
                 .imageScale(.large)
                 .foregroundStyle(Theme.Palette.primary)
                 .accessibilityHidden(true)
-            Text("Scan your prescription label")
+            Text(updating == nil ? "Scan your prescription label" : "Scan the new bottle")
                 .font(.title2.weight(.semibold))
                 .multilineTextAlignment(.center)
-            Text("Hold the bottle label flat and well lit. You'll review everything before it's saved.")
+            Text(updating == nil
+                 ? "Hold the bottle label flat and well lit. You'll review everything before it's saved."
+                 : "Hold the new label flat and well lit. You'll see what changed and review everything before it's saved.")
                 .font(Theme.Font.body)
                 .foregroundStyle(Theme.Palette.inkMuted)
                 .multilineTextAlignment(.center)
             Spacer()
 
-            if meds.count >= ScheduleLimits.maxMedications {
+            if updating == nil && meds.count >= ScheduleLimits.maxMedications {
                 Text("You've reached the limit of \(ScheduleLimits.maxMedications) medications. Remove one to add another.")
                     .font(Theme.Font.body).foregroundStyle(Theme.Palette.warning)
                     .multilineTextAlignment(.center)
@@ -87,12 +100,14 @@ struct AddMedicationView: View {
                     Text("Choose a photo")
                 }
                 .buttonStyle(SecondaryButtonStyle())
-                Button("Enter manually") { draft = MedicationDraft() }
-                    .frame(minHeight: Theme.Size.touchMin)
+                if updating == nil {
+                    Button("Enter manually") { draft = MedicationDraft() }
+                        .frame(minHeight: Theme.Size.touchMin)
+                }
             }
         }
         .padding(Theme.Space.l)
-        .navigationTitle("Add medication")
+        .navigationTitle(updating == nil ? "Add medication" : "New bottle")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
     }
@@ -115,9 +130,23 @@ struct AddMedicationView: View {
     }
 
     private func save() {
-        guard let draft, Self.insert(draft, into: context) != nil else { return }
-        Task { await Rescheduler.run(context) }
+        if let updating {
+            guard let draft, Self.update(updating, with: draft, in: context) else { return }
+            onUpdated()
+        } else {
+            guard let draft, Self.insert(draft, into: context) != nil else { return }
+        }
+        Task { await Rescheduler.run(context) }     // schedule, refill countdown and renewal ladder from the new data
         dismiss()
+    }
+
+    /// The rescan's only save path: updates `medication` in place, never creating a second one. Changes
+    /// nothing (and returns false) unless the scanned draft was reviewed and confirmed against the label.
+    @discardableResult
+    static func update(_ medication: Medication, with draft: MedicationDraft, in context: ModelContext) -> Bool {
+        guard medication.applyRescan(draft) else { return false }
+        try? context.save()
+        return true
     }
 
     /// The only place a Medication is created. Inserts nothing (and returns nil) unless the draft

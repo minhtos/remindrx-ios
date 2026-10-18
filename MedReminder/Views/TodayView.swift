@@ -50,6 +50,16 @@ struct TodayView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: Theme.Space.m) {
                     summary(slots: slots, events: todays)
+                    // After a renewal, reminders keep the saved directions until the new bottle is reviewed: say so here.
+                    ForEach(meds.filter(\.newBottleReviewPending)) { med in
+                        Card {
+                            Label("New bottle for \(med.displayName): in Medications, scan it or confirm its directions are the same.",
+                                  systemImage: "doc.text.viewfinder")
+                                .font(Theme.Font.body)
+                                .foregroundStyle(Theme.Palette.warning)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
                     ForEach(slots) { slot in
                         let resolved = todays.filter { $0.slotMinute == slot.minute && slot.medicationIDs.contains($0.medicationID) }
                         SlotCard(

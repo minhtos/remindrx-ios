@@ -19,7 +19,12 @@ struct MedicationsView: View {
                                 Text(med.displayName).font(Theme.Font.title).foregroundStyle(Theme.Palette.ink)
                                 Text(detail(med)).font(Theme.Font.caption).foregroundStyle(Theme.Palette.inkMuted)
                                 RefillStatusView(status: RefillPlanner.status(med.refillSupply, now: .now),
-                                                 font: Theme.Font.caption)
+                                                 refillsRemaining: med.refillsRemaining, font: Theme.Font.caption)
+                                if med.newBottleReviewPending {
+                                    Label("New bottle: scan it or confirm the directions", systemImage: "doc.text.viewfinder")
+                                        .font(Theme.Font.caption)
+                                        .foregroundStyle(Theme.Palette.warning)
+                                }
                             }
                             .frame(minHeight: Theme.Size.touchMin, alignment: .leading)
                         }
@@ -72,6 +77,12 @@ struct EditMedicationView: View {
     @Query private var meds: [Medication]
     let medication: Medication
     @State private var draft: MedicationDraft
+    @State private var refillTask: RefillTask?
+
+    private enum RefillTask: String, Identifiable {
+        case markRefilled, rescan, sameAsBefore
+        var id: String { rawValue }
+    }
 
     init(medication: Medication) {
         self.medication = medication
@@ -85,6 +96,12 @@ struct EditMedicationView: View {
                 others: meds.filter { $0.isActive && $0.id != medication.id }.map(\.spec),
                 rawText: nil,
                 title: "Edit medication",
+                refill: RefillActions(
+                    offersNewBottleScan: RefillPlanner.offersNewBottleScan(
+                        medication.refillSupply, reviewPending: medication.newBottleReviewPending, now: .now),
+                    onMarkRefilled: { refillTask = .markRefilled },
+                    onScanNewBottle: { refillTask = .rescan },
+                    onSameAsBefore: { refillTask = .sameAsBefore }),
                 onCancel: { dismiss() },
                 onSave: {
                     guard medication.apply(draft) else { return }
@@ -93,6 +110,23 @@ struct EditMedicationView: View {
                     dismiss()
                 })
         }
+        .sheet(item: $refillTask) { task in
+            switch task {
+            case .markRefilled: MarkRefilledSheet(medication: medication, onSaved: refillSaved)
+            case .sameAsBefore: SameAsBeforeSheet(medication: medication, onSaved: refillSaved)
+            case .rescan: AddMedicationView(updating: medication) { draft = MedicationDraft(medication: medication) }
+            }
+        }
+    }
+
+    /// A refill sheet saved new fill details on the record: carry them into this open form (so its Save
+    /// keeps them), then replan, which replaces the old refill and renewal alerts.
+    private func refillSaved() {
+        draft.quantity = medication.quantityDispensed
+        draft.fillDate = medication.fillDate
+        draft.refillsRemaining = medication.refillsRemaining
+        try? context.save()
+        Task { await Rescheduler.run(context) }
     }
 }
 
