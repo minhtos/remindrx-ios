@@ -7,7 +7,7 @@ import Foundation
 /// not tetracycline. A combination product never matches (none is listed). A match is only a suggestion;
 /// the patient confirms the time like every other read.
 struct SpecialTiming: Equatable {
-    enum Rule: Equatable {
+    enum Rule: String, Equatable {
         /// Tier 1: a once-a-day (or weekly-pattern) morning dose at breakfast − 60. Sets the time of day only,
         /// never the days.
         case beforeBreakfast
@@ -24,6 +24,39 @@ struct SpecialTiming: Equatable {
     /// Minutes relative to the meal (breakfast for Tier 1, each meal for Tier 2); 0 for a note.
     var minutesFromMeal: Int
     var reason: String
+    /// Bumped when an entry's advice changes, so medications saved under the old advice are asked again.
+    var version = 1
+
+    /// Stable identity of the advice: table entry + tier + offset + version, e.g.
+    /// "alendronate|beforeBreakfast|-60|1". Each medication records the one its reminder times follow
+    /// (see `TimingReview`), so a new or changed rule is detected instead of silently moving the times.
+    var ruleID: String { [generic, rule.rawValue, String(minutesFromMeal), String(version)].joined(separator: "|") }
+
+    /// Recorded for a medication whose times follow no rule.
+    static let noRuleID = "none"
+
+    init(generic: String, rule: Rule, minutesFromMeal: Int, reason: String, version: Int = 1) {
+        self.generic = generic
+        self.rule = rule
+        self.minutesFromMeal = minutesFromMeal
+        self.reason = reason
+        self.version = version
+    }
+
+    /// The rule a recorded id names: the table's entry (with its current wording) when it is still there,
+    /// otherwise rebuilt from the id itself, so times saved under an old rule can still be reproduced.
+    /// Nil for `noRuleID` or an unreadable id (no rule).
+    init?(ruleID id: String) {
+        if let entry = Self.table.first(where: { Self.timing(for: $0).ruleID == id }) {
+            self = Self.timing(for: entry)
+            return
+        }
+        let parts = id.split(separator: "|", omittingEmptySubsequences: false).map(String.init)
+        guard parts.count == 4, !parts[0].isEmpty, let rule = Rule(rawValue: parts[1]),
+              let minutes = Int(parts[2]), let version = Int(parts[3]) else { return nil }
+        self = SpecialTiming(generic: parts[0], rule: rule, minutesFromMeal: minutes,
+                             reason: rule == .noteOnly ? "" : Self.confirmedEarlierReason, version: version)
+    }
 
     /// Tier 3's text, shown on its own (the timing tiers' reasons show with the suggested times).
     var note: String? { rule == .noteOnly ? reason : nil }
@@ -35,6 +68,7 @@ struct SpecialTiming: Equatable {
         var reason: String
         /// Tokens naming a form of the drug with different timing advice; any of them means no match.
         var excluding: Set<String> = []
+        var version = 1
     }
 
     static let beforeMealMinutes = -60
@@ -45,6 +79,8 @@ struct SpecialTiming: Equatable {
     static let beforeMealsReason = "works best on an empty stomach — 1 hour before each meal. A bedtime dose stays at bedtime"
     static let sildenafilNote = "Works faster on an empty stomach; high-fat meals can slow it down."
     static let fluoroquinoloneNote = "Best taken apart from calcium, iron, and antacids, which can block absorption."
+    /// A rule no longer in the table that a medication's times still follow (the patient has not moved them).
+    static let confirmedEarlierReason = "keeps the timing you confirmed earlier"
 
     private static let table: [Entry] = [
         // Tier 1: levothyroxine and the whole proton-pump-inhibitor class (Prompt H).
@@ -92,8 +128,13 @@ struct SpecialTiming: Equatable {
                       && ([entry.generic] + entry.brands).contains { Self.hasPhrase(tokens, $0) }
               })
         else { return nil }
-        return SpecialTiming(generic: entry.generic, rule: entry.rule,
-                             minutesFromMeal: entry.rule == .noteOnly ? 0 : beforeMealMinutes, reason: entry.reason)
+        return timing(for: entry)
+    }
+
+    private static func timing(for entry: Entry) -> SpecialTiming {
+        SpecialTiming(generic: entry.generic, rule: entry.rule,
+                      minutesFromMeal: entry.rule == .noteOnly ? 0 : beforeMealMinutes, reason: entry.reason,
+                      version: entry.version)
     }
 
     /// "alendronate/cholecalciferol", "Fosamax Plus D", "Actonel with Calcium", "ampicillin-sulbactam".

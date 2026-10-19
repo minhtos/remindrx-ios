@@ -52,6 +52,11 @@ struct MedicationsView: View {
                                     .font(Theme.Font.caption)
                                     .foregroundStyle(Theme.Palette.warning)
                             }
+                            if med.timingReviewPending {
+                                Label("Timing change to review", systemImage: "clock.arrow.2.circlepath")
+                                    .font(Theme.Font.caption)
+                                    .foregroundStyle(Theme.Palette.warning)
+                            }
                         }
                         .frame(minHeight: Theme.Size.touchMin, alignment: .leading)
                     }
@@ -116,6 +121,11 @@ struct EditMedicationView: View {
                     onMarkRefilled: { refillTask = .markRefilled },
                     onScanNewBottle: { refillTask = .rescan },
                     onSameAsBefore: { refillTask = .sameAsBefore }),
+                timingReview: medication.timingProposal(meals: .current).map { proposal in
+                    TimingReviewActions(proposal: proposal,
+                                        onConfirm: { decideTiming(confirm: true) },
+                                        onKeep: { decideTiming(confirm: false) })
+                },
                 onCancel: { dismiss() },
                 onSave: {
                     guard medication.apply(draft) else { return }
@@ -131,6 +141,15 @@ struct EditMedicationView: View {
             case .rescan: AddMedicationView(updating: medication) { draft = MedicationDraft(medication: medication) }
             }
         }
+    }
+
+    /// The patient's answer to the timing review: record it, carry the rule into this open form (so its Save
+    /// keeps the decision), then replan through the budget gate.
+    private func decideTiming(confirm: Bool) {
+        if confirm { medication.confirmTimingChange() } else { medication.keepCurrentTiming() }
+        draft.timingRuleID = medication.timingRuleID
+        try? context.save()
+        Task { await Rescheduler.run(context) }
     }
 
     /// A refill sheet saved new fill details on the record: carry them into this open form (so its Save

@@ -75,6 +75,20 @@ struct TodayView: View {
                                 .fixedSize(horizontal: false, vertical: true)
                         }
                     }
+                    // A special-timing rule would move these times: the patient decides; reminders keep the old ones.
+                    ForEach(meds.filter(\.timingReviewPending)) { med in
+                        if let proposal = med.timingProposal(meals: .current) {
+                            Card {
+                                VStack(alignment: .leading, spacing: Theme.Space.m) {
+                                    TimingReviewSummary(proposal: proposal)
+                                    TimingReviewButtons(actions: TimingReviewActions(
+                                        proposal: proposal,
+                                        onConfirm: { decideTiming(med, confirm: true) },
+                                        onKeep: { decideTiming(med, confirm: false) }))
+                                }
+                            }
+                        }
+                    }
                     ForEach(slots) { slot in
                         let resolved = todays.filter { $0.slotMinute == slot.minute && slot.medicationIDs.contains($0.medicationID) }
                         SlotCard(
@@ -157,6 +171,13 @@ struct TodayView: View {
             await NotificationScheduler.shared.clear(minute: slot.minute)
             await Rescheduler.run(context)      // drops follow-ups for this dose, refills the budget
         }
+    }
+
+    /// The patient's answer to a timing review; the replan moves the reminders only after "Use the suggested times".
+    private func decideTiming(_ med: Medication, confirm: Bool) {
+        if confirm { med.confirmTimingChange() } else { med.keepCurrentTiming() }
+        try? context.save()
+        Task { await Rescheduler.run(context) }
     }
 
     /// Logs straight away unless the guard has a warning; then the patient must explicitly choose "Log anyway".

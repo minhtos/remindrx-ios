@@ -235,6 +235,14 @@ final class Medication {
     var prnIntervalHours: Int?
     var prnMaxPerDay: Int?
     var prnReminderEnabled: Bool = true
+    // Special-timing re-review (see TimingReview): the rule the reminder times follow (nil = not recorded yet),
+    // a rule-driven time change waiting for the patient (with its rule and times, so it survives a restart),
+    // and the last rule the patient chose not to follow. Reminders keep the recorded rule's times meanwhile.
+    var timingRuleID: String?
+    var timingReviewPending: Bool = false
+    var proposedTimingRuleID: String?
+    var proposedTimingMinutes: [Int]?
+    var declinedTimingRuleID: String?
 
     /// Nil unless the draft is ready to save: a frequency the patient chose or confirmed,
     /// and, for a scanned label, an explicit "checked against my label" confirmation.
@@ -269,6 +277,7 @@ final class Medication {
         prnIntervalHours = d.prnIntervalHours
         prnMaxPerDay = d.prnMaxPerDay
         prnReminderEnabled = d.prnReminderEnabled
+        timingRuleID = TimingReview.id(d.specialTiming)     // the rule behind the times the form showed
         return true
     }
 
@@ -299,7 +308,46 @@ final class Medication {
         guard d.needsLabelConfirmation, apply(d) else { return false }
         newBottleReviewPending = false
         patientConfirmedUnchangedAt = nil
+        timingReviewPending = false                 // the rescan review showed and confirmed the current rule
+        proposedTimingRuleID = nil
+        proposedTimingMinutes = nil
         return true
+    }
+
+    var timingRecord: TimingRecord {
+        get {
+            TimingRecord(appliedRuleID: timingRuleID, declinedRuleID: declinedTimingRuleID,
+                         pending: timingReviewPending, proposedRuleID: proposedTimingRuleID,
+                         proposedMinutes: proposedTimingMinutes)
+        }
+        set {
+            timingRuleID = newValue.appliedRuleID
+            declinedTimingRuleID = newValue.declinedRuleID
+            timingReviewPending = newValue.pending
+            proposedTimingRuleID = newValue.proposedRuleID
+            proposedTimingMinutes = newValue.proposedMinutes
+        }
+    }
+
+    /// Checks the special-timing table against the rule this medication's times follow (on every reschedule).
+    /// A rule-driven change never applies itself: it becomes a pending review. Returns true if anything changed.
+    @discardableResult
+    func reconcileTiming(meals: MealTimes) -> Bool {
+        let updated = TimingReview.reconcile(timingRecord, spec: spec, live: SpecialTiming.match(name: name),
+                                             meals: meals)
+        guard updated != timingRecord else { return false }
+        timingRecord = updated
+        return true
+    }
+
+    /// The patient chose the proposed times; the next reschedule moves the reminders.
+    func confirmTimingChange() { timingRecord = TimingReview.confirm(timingRecord) }
+
+    /// The patient kept the current times; this rule will not ask again.
+    func keepCurrentTiming() { timingRecord = TimingReview.keepCurrent(timingRecord) }
+
+    func timingProposal(meals: MealTimes) -> TimingProposal? {
+        TimingReview.proposal(timingRecord, name: displayName, spec: spec, meals: meals)
     }
 
     /// The explicit rescan skip: the patient states the new label's directions match this record.
@@ -319,7 +367,7 @@ final class Medication {
         MedicationSpec(id: id, frequency: frequency, relation: mealRelation,
                        weekdays: Set(weekdays), customMinutes: customMinutes,
                        firstDoseMinute: firstDoseMinute, timeOfDay: timeOfDay, startDate: patternStartDate,
-                       specialTiming: SpecialTiming.match(name: name))
+                       specialTiming: TimingReview.effective(timingRecord, live: SpecialTiming.match(name: name)))
     }
 
     /// What the as-needed guard and its availability reminder need; nil unless this is an as-needed medication.
@@ -374,6 +422,12 @@ struct MedicationDraft: Hashable {
     var prnIntervalHours: Int?          // nil = not on the label; never invented
     var prnMaxPerDay: Int?              // in doses; nil = not on the label or not countable in doses
     var prnReminderEnabled = true
+    /// The special-timing rule a saved medication's times follow, and the name it was recorded for. Editing
+    /// keeps that rule, so the form shows the times in effect (a rule-driven change is the timing review's
+    /// to make, never a side effect of an edit). Nil, or a different name, means the table's current rule,
+    /// as for a new medication.
+    var timingRuleID: String?
+    var timingRuleName: String?
     /// The reminder times were printed on the label (they win over any suggested time).
     var timesFromLabel = false
     /// The label was read but how often to take it could not be determined.
@@ -422,6 +476,12 @@ struct MedicationDraft: Hashable {
         firstDoseMinute = m.firstDoseMinute; timeOfDay = m.timeOfDay; startDate = m.patternStartDate
         prnIntervalHours = m.prnIntervalHours; prnMaxPerDay = m.prnMaxPerDay
         prnReminderEnabled = m.prnReminderEnabled
+        timingRuleID = m.timingRuleID; timingRuleName = m.name
+    }
+
+    var specialTiming: SpecialTiming? {
+        if let id = timingRuleID, name == timingRuleName { return SpecialTiming(ruleID: id) }
+        return SpecialTiming.match(name: name)
     }
 
     /// The special-timing table's before-meals tier steers an unset meal relation to before meals (then
@@ -468,7 +528,7 @@ struct MedicationDraft: Hashable {
         return MedicationSpec(id: id, frequency: frequency, relation: relation,
                               weekdays: weekdays, customMinutes: customMinutes,
                               firstDoseMinute: firstDoseMinute, timeOfDay: timeOfDay, startDate: startDate,
-                              specialTiming: SpecialTiming.match(name: name))
+                              specialTiming: specialTiming)
     }
 
     /// Nil until a frequency has been chosen, for the same reason.
