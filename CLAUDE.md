@@ -13,8 +13,9 @@ iOS medication reminder: scan a prescription label, confirm the parsed direction
 - Internal names stay `MedReminder` on purpose: source dirs `MedReminder/` + `MedReminderTests/`, targets, scheme
   (CI builds `-scheme MedReminder`), `MedReminderApp`, `@testable import MedReminder`, `Config/MedReminder.entitlements`.
   Only user-visible strings say RemindRx. Do not "fix" this.
-- UI follows `DESIGN.md`: `Theme` tokens only (no hex or numeric literals in views), touch targets at least 44pt,
-  state never conveyed by color alone.
+- UI rule per `DESIGN.md`: `Theme` tokens only (no hex or numeric literals in views), touch targets at least 44pt,
+  state never conveyed by color alone. Known deviations are recorded in `IMPORT.md` F5 (numeric literals and
+  non-`Theme` text styles in some views); Stage L gates only hex colours and fixed font sizes.
 - Status entries say "Source-checked only (Stage L)" until CI is green on the exact commit.
 
 ## Project-specific rules
@@ -22,8 +23,10 @@ iOS medication reminder: scan a prescription label, confirm the parsed direction
   "builds" or "tests pass" without a green run for that exact SHA, with the run URL quoted.
 - Two-stage gate:
   - Stage L — `./scripts/verify`: source-level checks; writes `.claude/verify-ok` on pass (required before commit).
-  - Stage C — `./scripts/verify --ci [--wait]`: checks the `ios.yml` run for HEAD; writes `.claude/ci-green` only when
-    green with a non-zero test count (required before any build claim or PR). `--ci` never touches `verify-ok`.
+  - Stage C — `./scripts/verify --ci [--wait]`: checks the `ios.yml` run for HEAD; needs a clean tree; writes
+    `.claude/ci-green` (`<sha> <url>`) only when green with a non-zero test count. The marker means green for that SHA
+    only; it is not cleared when HEAD moves. Required before any build claim or PR — a rule, not yet enforced (the
+    `require-ci-green` hook is deferred). `--ci` never touches `verify-ok`.
   - `--ci` exit codes: 0 green, 1 failed, 2 cannot evaluate, 3 pending, 4 no run for HEAD.
 - Manifest ritual: a deliberate change to any file listed in `scripts/verify.d/manifest.txt` updates its hash and adds
   a dated changelog comment in the same change.
