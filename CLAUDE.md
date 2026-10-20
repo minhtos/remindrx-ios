@@ -1,0 +1,36 @@
+# RemindRx (remindrx-ios)
+
+iOS medication reminder: scan a prescription label, confirm the parsed directions, get a weekly reminder schedule, swipe to confirm each dose.
+
+## Stack
+- Language / runtime: Swift 5.9, SwiftUI, SwiftData; iOS 17
+- Project: XcodeGen (`project.yml`); the `.xcodeproj` is generated and gitignored
+- Bundle ID: `com.minhtos.remindrx`
+- Package manager: none (no SwiftPM dependencies); Stage L tooling is Python 3 stdlib only
+- Verify: `./scripts/verify` (Stage L) and `./scripts/verify --ci` (Stage C)
+
+## Conventions
+- Internal names stay `MedReminder` on purpose: source dirs `MedReminder/` + `MedReminderTests/`, targets, scheme
+  (CI builds `-scheme MedReminder`), `MedReminderApp`, `@testable import MedReminder`, `Config/MedReminder.entitlements`.
+  Only user-visible strings say RemindRx. Do not "fix" this.
+- UI follows `DESIGN.md`: `Theme` tokens only (no hex or numeric literals in views), touch targets at least 44pt,
+  state never conveyed by color alone.
+- Status entries say "Source-checked only (Stage L)" until CI is green on the exact commit.
+
+## Project-specific rules
+- This VM cannot build or test iOS. GitHub Actions on a macOS runner is the only build/test evidence. Never claim
+  "builds" or "tests pass" without a green run for that exact SHA, with the run URL quoted.
+- Two-stage gate:
+  - Stage L — `./scripts/verify`: source-level checks; writes `.claude/verify-ok` on pass (required before commit).
+  - Stage C — `./scripts/verify --ci [--wait]`: checks the `ios.yml` run for HEAD; writes `.claude/ci-green` only when
+    green with a non-zero test count (required before any build claim or PR). `--ci` never touches `verify-ok`.
+  - `--ci` exit codes: 0 green, 1 failed, 2 cannot evaluate, 3 pending, 4 no run for HEAD.
+- Manifest ritual: a deliberate change to any file listed in `scripts/verify.d/manifest.txt` updates its hash and adds
+  a dated changelog comment in the same change.
+- Safety spec:
+  - The patient confirms EVERY parsed label before saving, including rescans.
+  - An unreadable frequency stays unset; the user defines it manually. Never guess.
+  - Prescriber is not a modeled field (not stored, not compared).
+  - v1 limits: 6 medications, 8 time slots per day; notification budget at most 60 pending (iOS limit 64).
+- The name RemindRx is not trademark-cleared; any rename is pending with Minh. Do not relitigate naming.
+- Camera, real notifications, and entitlements need a real device. A green CI run does not cover them.
