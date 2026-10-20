@@ -1,26 +1,121 @@
 #!/bin/bash
 # RemindRx verification gate (PLAN.md §4).
-#   ./scripts/verify        Stage L: local source-level checks (scripts/verify.d/stage_l.py)
-#   ./scripts/verify --ci   Stage C: green GitHub Actions run for HEAD — not available yet (no repo; Stage B)
-# This VM cannot build or test iOS code. A pass here means "source checks passed",
+#   ./scripts/verify                Stage L: local source-level checks (scripts/verify.d/stage_l.py)
+#   ./scripts/verify --ci [--wait]  Stage C: the .github/workflows/ios.yml run(s) for HEAD on GitHub Actions
+# This VM cannot build or test iOS code. A Stage L pass means "source checks passed",
 # never "builds" or "tests pass". On success the .claude/verify-ok marker is
 # refreshed for the require-verify hook; on failure it is deleted.
+# Stage C never builds here and never touches verify-ok. It needs a clean tree, then reads
+# `gh run list --commit HEAD`: green only if every run for the exact SHA completed with success and
+# the run log's last "Executed N tests" line has N > 0. Green writes .claude/ci-green ("<sha> <run-url>");
+# any other outcome leaves it absent. --wait polls every 20s for up to 5 minutes while runs are pending.
+#   exit 0 green | 1 failed (or 0 / no test count) | 2 cannot evaluate | 3 pending | 4 no run for HEAD
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 MARKER="$ROOT/.claude/verify-ok"
-rm -f "$MARKER"
+CI_MARKER="$ROOT/.claude/ci-green"
+WORKFLOW=ios.yml
+POLL_SECONDS=20
+POLL_MAX=15   # 15 x 20s = 5 minutes
 
-if [[ "${1:-}" == "--ci" ]]; then
-    echo "verify --ci: NOT AVAILABLE — no git repo / GitHub remote yet (PLAN.md Stage B)."
-    echo "No CI result exists for this tree; nothing is assumed."
-    exit 2
+usage() { echo "usage: ./scripts/verify [--ci [--wait]]" >&2; exit 2; }
+MODE=local WAIT=0
+for arg in "$@"; do
+    case "$arg" in
+        --ci) MODE=ci ;;
+        --wait) WAIT=1 ;;
+        *) usage ;;
+    esac
+done
+[[ $WAIT == 1 && $MODE != ci ]] && usage
+
+if [[ $MODE == local ]]; then
+    rm -f "$MARKER"
+    # ---- STAGES ----
+    python3 -I "$ROOT/scripts/verify.d/stage_l.py" "$ROOT"
+    # ---- END STAGES ----
+    mkdir -p "$(dirname "$MARKER")"
+    touch "$MARKER"
+    echo "verify: Stage L passed (source checks only; not built or tested — CI gate: ./scripts/verify --ci)"
+    exit 0
 fi
 
-# ---- STAGES ----
-python3 -I "$ROOT/scripts/verify.d/stage_l.py" "$ROOT"
-# ---- END STAGES ----
+# ---- Stage C ----
+rm -f "$CI_MARKER"
+cannot() { echo "verify --ci: CANNOT EVALUATE — $*" >&2; exit 2; }
+cd "$ROOT"
+git rev-parse --is-inside-work-tree >/dev/null 2>&1 || cannot "not inside a git repository"
+[[ -z "$(git status --porcelain)" ]] || cannot "working tree is not clean; a CI result for HEAD does not describe uncommitted changes"
+command -v gh >/dev/null || cannot "gh is not on PATH"
+SHA="$(git rev-parse HEAD)"
+[[ $SHA =~ ^[0-9a-f]{40}$ ]] || cannot "unexpected HEAD id '$SHA'"
 
-mkdir -p "$(dirname "$MARKER")"
-touch "$MARKER"
-echo "verify: Stage L passed (source checks only; not built or tested — CI gate pending)"
+# Sets RESULT (green|failed|pending|none), GREEN_ID, GREEN_URL, RUNS (one "id event status/conclusion url" per line).
+classify() {
+    local lines id status conclusion event url failed=0 pending=0
+    lines="$(gh run list --workflow "$WORKFLOW" --commit "$SHA" --limit 50 \
+        --json databaseId,status,conclusion,event,headSha,url \
+        --jq ".[] | select(.headSha == \"$SHA\")
+                  | \"\(.databaseId) \(.status) \(if (.conclusion // \"\") == \"\" then \"-\" else .conclusion end) \(.event) \(.url)\"")" \
+        || cannot "gh run list failed (auth, network or API error)"
+    RUNS="" GREEN_ID="" GREEN_URL=""
+    while read -r id status conclusion event url; do
+        [[ -n $id ]] || continue
+        RUNS+="  run $id [$event] $status/$conclusion $url"$'\n'
+        if [[ $status != completed ]]; then
+            pending=1
+        elif [[ $conclusion == success ]]; then
+            [[ -n $GREEN_ID ]] || { GREEN_ID=$id; GREEN_URL=$url; }
+        else
+            failed=1
+        fi
+    done <<< "$lines"
+    if ((failed)); then RESULT=failed
+    elif ((pending)); then RESULT=pending
+    elif [[ -n $GREEN_ID ]]; then RESULT=green
+    else RESULT=none
+    fi
+}
+
+polls=0
+while :; do
+    classify
+    [[ $RESULT == pending && $WAIT == 1 && $polls -lt $POLL_MAX ]] || break
+    polls=$((polls + 1))
+    echo "verify --ci: run for $SHA still pending; checking again in ${POLL_SECONDS}s ($polls/$POLL_MAX)"
+    sleep "$POLL_SECONDS"
+done
+printf '%s' "$RUNS"
+
+case $RESULT in
+    none)
+        echo "verify --ci: NO RUN of $WORKFLOW for HEAD $SHA."
+        [[ -n "$(git branch -r --contains HEAD 2>/dev/null)" ]] \
+            || echo "HEAD is on no remote-tracking branch (local refs only, not fetched) — push it to trigger CI."
+        exit 4 ;;
+    failed)
+        echo "verify --ci: FAILED — a run for $SHA completed without success (cancelled counts as failed)."
+        exit 1 ;;
+    pending)
+        if ((WAIT)); then
+            echo "verify --ci: PENDING — still not complete after $((POLL_MAX * POLL_SECONDS))s; re-run later."
+        else
+            echo "verify --ci: PENDING — re-run later, or use ./scripts/verify --ci --wait."
+        fi
+        exit 3 ;;
+esac
+
+# Every run for HEAD succeeded: require a non-zero test count from the log (streamed, never stored).
+COUNT="$(gh run view "$GREEN_ID" --log | { grep -Eo 'Executed [0-9]+ tests?' || true; } | tail -n 1 | tr -cd '0-9')" \
+    || cannot "gh run view $GREEN_ID --log failed"
+if [[ -z $COUNT ]]; then
+    echo "verify --ci: FAILED — $GREEN_URL succeeded but its log has no 'Executed N tests' line; not green."
+    exit 1
+elif ((10#$COUNT == 0)); then
+    echo "verify --ci: FAILED — $GREEN_URL succeeded but its log's last 'Executed N tests' line reports 0 tests; not green."
+    exit 1
+fi
+mkdir -p "$(dirname "$CI_MARKER")"
+echo "$SHA $GREEN_URL" > "$CI_MARKER"
+echo "verify --ci: CI green for $SHA: $GREEN_URL — $((10#$COUNT)) tests executed. GitHub Actions build+test on a macOS runner; not run locally, no real-device test."
