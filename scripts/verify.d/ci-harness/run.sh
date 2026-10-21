@@ -161,6 +161,15 @@ log_n 7 > "$FAKE_GH/joblog.2081"; log_n 193 > "$FAKE_GH/joblog.2082"
 check "two jobs -> count from the last job's log" 0 sha-url:208 --ci
 [[ $OUT == *"193 tests executed"* ]] \
     && pass "two jobs: last 'Executed N tests' across job logs (193)" || fail "two jobs: $OUT"
+# F3: pin "the last job with an Executed line wins" — reversed counts rule out max; a count-less last job keeps the earlier one.
+scenario "" "[$(run_json 209 completed success)]"; printf '2091\n2092\n' > "$FAKE_GH/jobs.209"
+log_n 193 > "$FAKE_GH/joblog.2091"; log_n 7 > "$FAKE_GH/joblog.2092"
+check "two jobs, 193 then 7 -> last job's 7 (not max)" 0 sha-url:209 --ci
+[[ $OUT == *" 7 tests executed"* ]] || fail "two jobs reversed: want 7, $OUT"
+scenario "" "[$(run_json 210 completed success)]"; printf '2101\n2102\n' > "$FAKE_GH/jobs.210"
+log_n 42 > "$FAKE_GH/joblog.2101"; printf '%s\n' "$LOG_NONE" > "$FAKE_GH/joblog.2102"
+check "two jobs, last has no Executed line -> keeps 42" 0 sha-url:210 --ci
+[[ $OUT == *"42 tests executed"* ]] || fail "two jobs, last count-less: want 42, $OUT"
 
 echo "harness: $PASS passed, $FAIL failed"
 ((FAIL == 0))

@@ -4,7 +4,7 @@ Regression tests for Stage C (`./scripts/verify --ci [--wait]`). `run.sh` copies
 throwaway git repo and runs it with a fake `gh` (`fake-gh`) and a fake `sleep` first on `PATH`, so no
 network, no real GitHub calls and no real waiting.
 
-## What it tests (44 cases)
+## What it tests (46 cases)
 
 - Exit codes: 0 green, 1 failed (failure, cancelled, mixed success + failure, failure + pending — failure
   wins), 2 cannot evaluate (`gh run list` fails, the jobs list or a job log API call fails, dirty tree,
@@ -13,7 +13,8 @@ network, no real GitHub calls and no real waiting.
 - `--wait`: polls every 20s until the run completes, gives up with 3 at the ~5 min cap, does not sleep on
   a completed run, exits 4 at once when no run exists, and works in either argument order.
 - Test count: the last `Executed N tests` line across the evidence run's job logs must have N > 0; a zero
-  count, no such line, or an empty log exits 1. With two jobs, the last job's line wins.
+  count, no such line, or an empty log exits 1. With two jobs, the last job that has such a line wins:
+  7 then 193 -> 193; 193 then 7 -> 7 (so not the max); a count, then a job with no line -> the count is kept.
 - Evidence run (review M1): with a push and a pull_request run both green, the push run's count and URL are
   used and only its job logs are fetched, also through `--wait`; with only a pull_request run green, its
   count is used and the fallback is stated. Each run's job log has a different count, so the choice shows.
