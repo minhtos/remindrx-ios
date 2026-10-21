@@ -1,0 +1,1 @@
+{"conventions":{"build":"","ci":"./scripts/verify --ci","format":"","languages":["swift","python","bash"],"lint":"","packageManager":"","test":"./scripts/verify","typecheck":""},"preferences":{"autonomy":"gate-all","tdd":"pragmatic"},"version":1}
