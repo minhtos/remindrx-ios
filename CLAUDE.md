@@ -28,7 +28,7 @@ iOS medication reminder: scan a prescription label, confirm the parsed direction
     job logs, else the first green run's — the output says which). The marker means green for that SHA only; it is
     not cleared when HEAD moves. Required before any build claim or PR — a rule, not yet enforced (the
     `require-ci-green` hook is deferred). `--ci` never touches `verify-ok`.
-  - `--ci` exit codes: 0 green, 1 failed, 2 cannot evaluate, 3 pending, 4 no run for HEAD.
+  - `--ci` exit codes: 0 green, 1 failed, 2 cannot evaluate / usage error, 3 pending, 4 no run for HEAD.
 - Manifest ritual: a deliberate change to any file listed in `scripts/verify.d/manifest.txt` updates its hash and adds
   a dated changelog comment in the same change.
 - Safety spec:
