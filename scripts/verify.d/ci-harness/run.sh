@@ -143,7 +143,7 @@ check "push + PR green, PR listed first -> push evidence" 0 sha-url:201 --ci
     || fail "push + PR api args: $(cat "$FAKE_GH/api-args" 2>/dev/null)"
 scenario "" "[$(run_json 203 completed success "$SHA" pull_request)]"; log_n 42 > "$FAKE_GH/joblog.2031"
 check "PR-only green -> fallback to PR evidence" 0 sha-url:203 --ci
-[[ $OUT == *"42 tests executed"* && $OUT == *"no push run"* ]] \
+[[ $OUT == *"42 tests executed"* && $OUT == *"no push run exists"* ]] \
     && pass "PR-only green: PR count (42) reported and the fallback is stated" || fail "PR-only fallback: $OUT"
 scenario "$LOG_OK" "[$(run_json 205 completed success "$SHA" pull_request),$(run_json 204 completed success)]"
 : > "$FAKE_GH/api-fail"; stale
