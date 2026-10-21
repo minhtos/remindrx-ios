@@ -116,7 +116,7 @@ esac
 if [[ -n $PUSH_ID ]]; then
     GREEN_ID=$PUSH_ID GREEN_URL=$PUSH_URL GREEN_EVENT=push
 else
-    echo "verify --ci: no push run for $SHA succeeded; falling back to the first green run in list order ($GREEN_URL [$GREEN_EVENT]) for the test count."
+    echo "verify --ci: no push run exists for $SHA; falling back to the first green run in list order ($GREEN_URL [$GREEN_EVENT]) for the test count."
 fi
 # Require a non-zero test count from its job logs (per-job API; streamed, never stored).
 REPO="$(gh repo view --json nameWithOwner --jq .nameWithOwner)" || cannot "gh repo view failed"

@@ -33,6 +33,8 @@
 # gate changes are visible in review). CLAUDE.md and .project.json deliberately not pinned (living docs).
 # Updated by fix/m1-push-run-evidence (2026-10-21, review M1): scripts/verify Stage C prefers the push run for
 # --ci evidence and reads test counts from job logs via the per-job API instead of `gh run view --log`.
+# Updated by fix/review-f2-f3 (2026-10-21, review F2): scripts/verify --ci fallback message now says no push run
+# exists for HEAD (every run for HEAD was green by then); wording only, no behaviour change.
 07e409a236f49c6a77ad38f70be77a0918b5fba74ab02066de074a752e29e246  MedReminder/Models/NotificationBudget.swift
 610ad7d27ae80f871ea87b8dedadd278dde181f8201a6e5adcb2effb1dd8f46a  MedReminder/Models/Onboarding.swift
 a2784ab99182fdadf009c7da81e0d5fb18a6a7f87d448f621a7edc969f714ee5  MedReminder/Models/RefillPlanner.swift
@@ -83,4 +85,4 @@ b60e0e1f6d6eb02771360410dde54d1b323ab4ad724677e0cfb6b55c4efcb7d3  MedReminderTes
 a4f9cd4ab944c4286da0a3772ef3748f167abcc94ecbb0d017acf20c84b4c40d  MedReminder/Models/TimingReview.swift
 be1d9d76de2215b7e789417c090b5872bbd9abc153892cc433783b8ba03ea236  MedReminder/Views/TimingReviewView.swift
 21dd151fe16bcb587e3726be17ce0bf65bad4a1623be26b836fe906cf2d285dd  MedReminderTests/TimingReviewTests.swift
-2297ca1b5344f950260fcafffe06a0b6c2bf7f5f51aad322baeef47fae7bca4a  scripts/verify
+296a3048dace677f693e12266f181e6c42f66888327d73847af84be26542279d  scripts/verify
