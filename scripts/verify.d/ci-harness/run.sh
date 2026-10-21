@@ -40,6 +40,7 @@ check() {
     local before out rc probs=()
     before=$(stat -c '%y' "$VOK")
     out=$(cd "$REPO" && PATH="$BIN:$PATH" FAKE_GH="$FAKE_GH" ./scripts/verify "$@" 2>&1); rc=$?
+    OUT=$out
     [[ $rc == "$want" ]] || probs+=("exit $rc, want $want")
     if [[ $marker == sha-url:* ]]; then
         [[ -f $CIG && "$(cat "$CIG")" == "$SHA $URL/${marker#sha-url:}" ]] \
@@ -75,9 +76,10 @@ check "success + N>0 -> 0 (stale replaced)" 0 sha-url:101 --ci
 grep -q -- "--workflow ios.yml" "$FAKE_GH/list-args" && grep -q -- "--commit $SHA" "$FAKE_GH/list-args" \
     && pass "gh run list called with --workflow ios.yml --commit HEAD" \
     || fail "gh run list args: $(cat "$FAKE_GH/list-args" 2>/dev/null)"
-grep -q "run view 101 --log" "$FAKE_GH/view-args" 2>/dev/null \
-    && pass "gh run view <green id> --log used for the count" \
-    || fail "gh run view args: $(cat "$FAKE_GH/view-args" 2>/dev/null)"
+grep -q "^run view 101 --json jobs" "$FAKE_GH/view-args" 2>/dev/null \
+    && grep -qx "api repos/o/r/actions/jobs/1011/logs" "$FAKE_GH/api-args" 2>/dev/null \
+    && pass "gh run view <green id> --json jobs + gh api .../jobs/<job>/logs used for the count" \
+    || fail "gh args: view=$(cat "$FAKE_GH/view-args" 2>/dev/null) api=$(cat "$FAKE_GH/api-args" 2>/dev/null)"
 
 scenario "$LOG_OK" "[$(run_json 102 completed failure)]";   stale; check "failure -> 1 (stale ci-green removed)" 1 none --ci
 scenario "$LOG_OK" "[$(run_json 103 completed cancelled)]"; stale; check "cancelled -> 1" 1 none --ci
@@ -110,7 +112,7 @@ scenario "$LOG_OK" "[]";                                           check "--wait
 scenario "$LOG_OK" "[$(run_json 115 completed success)]"; : > "$FAKE_GH/list-fail"; stale
 check "gh run list fails -> 2" 2 none --ci
 scenario "$LOG_OK" "[$(run_json 124 completed success)]"; : > "$FAKE_GH/view-fail"; stale
-check "gh run view --log fails -> 2" 2 none --ci
+check "gh run view --json jobs fails -> 2" 2 none --ci
 scenario "$LOG_ZERO" "[$(run_json 116 completed success)]"; stale; check "success + last 'Executed 0 tests' -> 1" 1 none --ci
 scenario "$LOG_NONE" "[$(run_json 117 completed success)]"; check "success + no Executed line -> 1" 1 none --ci
 scenario "" "[$(run_json 118 completed success)]";          check "success + empty log -> 1" 1 none --ci
@@ -127,6 +129,38 @@ for a in --bogus --CI --wait "--ci --bogus" "--ci extra"; do
     [[ -e $FAKE_GH/calls ]] && fail "'$a' reached gh"
 done
 scenario "$LOG_OK" "[$(run_json 121 completed success)]"; check "--wait --ci (either order) -> 0" 0 sha-url:121 --wait --ci
+
+# M1: the count and URL come from the push run (it tests HEAD's tree), not the pull_request run (merge ref).
+# Each run's job log carries a different count, so the run whose evidence is used is observable.
+log_n() { printf 'test\tRun xcodebuild\t2026-10-18T00:00:01Z \t Executed %s tests, with 0 failures (0 unexpected) in 1.0 seconds\n' "$1"; }
+scenario "" "[$(run_json 202 completed success "$SHA" pull_request),$(run_json 201 completed success)]"
+log_n 193 > "$FAKE_GH/joblog.2011"; log_n 42 > "$FAKE_GH/joblog.2021"; stale
+check "push + PR green, PR listed first -> push evidence" 0 sha-url:201 --ci
+[[ $OUT == *"193 tests executed"* && $OUT != *"42 tests"* ]] \
+    && pass "push + PR green: push run's count (193) reported, not the PR's (42)" || fail "push + PR count: $OUT"
+[[ "$(cat "$FAKE_GH/api-args" 2>/dev/null)" == "api repos/o/r/actions/jobs/2011/logs" ]] \
+    && pass "push + PR green: only the push run's job log fetched" \
+    || fail "push + PR api args: $(cat "$FAKE_GH/api-args" 2>/dev/null)"
+scenario "" "[$(run_json 203 completed success "$SHA" pull_request)]"; log_n 42 > "$FAKE_GH/joblog.2031"
+check "PR-only green -> fallback to PR evidence" 0 sha-url:203 --ci
+[[ $OUT == *"42 tests executed"* && $OUT == *"no push run"* ]] \
+    && pass "PR-only green: PR count (42) reported and the fallback is stated" || fail "PR-only fallback: $OUT"
+scenario "$LOG_OK" "[$(run_json 205 completed success "$SHA" pull_request),$(run_json 204 completed success)]"
+: > "$FAKE_GH/api-fail"; stale
+check "chosen run's job log API fails -> 2" 2 none --ci
+grep -q "jobs/2041/logs" "$FAKE_GH/api-args" 2>/dev/null \
+    && pass "job log API failure was on the push run's job" || fail "api args: $(cat "$FAKE_GH/api-args" 2>/dev/null)"
+scenario "" "[$(run_json 207 completed success "$SHA" pull_request),$(run_json 206 in_progress '')]" \
+    "[$(run_json 207 completed success "$SHA" pull_request),$(run_json 206 completed success)]"
+log_n 193 > "$FAKE_GH/joblog.2061"; log_n 42 > "$FAKE_GH/joblog.2071"
+check "--wait: PR green, push pending then green -> push" 0 sha-url:206 --ci --wait
+[[ $(nsleeps) == 1 && $OUT == *"193 tests executed"* ]] \
+    && pass "--wait: push count (193) reported after 1 poll" || fail "--wait push: sleeps $(nsleeps), $OUT"
+scenario "" "[$(run_json 208 completed success)]"; printf '2081\n2082\n' > "$FAKE_GH/jobs.208"
+log_n 7 > "$FAKE_GH/joblog.2081"; log_n 193 > "$FAKE_GH/joblog.2082"
+check "two jobs -> count from the last job's log" 0 sha-url:208 --ci
+[[ $OUT == *"193 tests executed"* ]] \
+    && pass "two jobs: last 'Executed N tests' across job logs (193)" || fail "two jobs: $OUT"
 
 echo "harness: $PASS passed, $FAIL failed"
 ((FAIL == 0))
