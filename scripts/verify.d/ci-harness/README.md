@@ -30,6 +30,9 @@ network, no real GitHub calls and no real waiting.
   whenever you touch Stage C.
 - Untested paths: `gh` not on `PATH`; not inside a git repo; `gh repo view` failing. Log fetch failure, a
   failed run together with a pending one, and more than one green run for HEAD are covered (see above).
+- A run whose job list is empty falls through to exit 1 ("no `Executed N tests` line") rather than 2 —
+  defensible, but untested.
+- `fake-gh` ignores `--jq`, so the `.jobs[].databaseId` parsing is only covered by the live run 39609526657.
 
 ## Prerequisites
 
