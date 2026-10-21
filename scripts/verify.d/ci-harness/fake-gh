@@ -1,0 +1,25 @@
+#!/bin/bash
+# Fake gh for the verify --ci harness. Scenario lives in $FAKE_GH:
+#   runs.N.json  JSON returned by the Nth `gh run list` (last file repeats)
+#   list-fail    present -> `gh run list` exits 1
+#   log          text returned by `gh run view <id> --log`
+#   view-fail    present -> `gh run view` exits 1
+set -uo pipefail
+case "${1:-} ${2:-}" in
+    "run list")
+        printf '%s\n' "$*" >> "$FAKE_GH/list-args"
+        [[ -f $FAKE_GH/list-fail ]] && { echo "HTTP 401: Bad credentials" >&2; exit 1; }
+        n=$(( $(cat "$FAKE_GH/calls" 2>/dev/null || echo 0) + 1 )); echo "$n" > "$FAKE_GH/calls"
+        f=$FAKE_GH/runs.$n.json
+        [[ -f $f ]] || f=$(ls "$FAKE_GH"/runs.*.json | sort -V | tail -n 1)
+        jqexpr="" prev=""
+        for a in "$@"; do [[ $prev == --jq || $prev == -q ]] && jqexpr=$a; prev=$a; done
+        if [[ -n $jqexpr ]]; then jq -r "$jqexpr" < "$f"; else cat "$f"; fi ;;
+    "run view")
+        printf '%s\n' "$*" >> "$FAKE_GH/view-args"
+        [[ -f $FAKE_GH/view-fail ]] && { echo "HTTP 502: Bad Gateway" >&2; exit 1; }
+        [[ -f $FAKE_GH/log ]] && cat "$FAKE_GH/log"
+        exit 0 ;;
+    *)
+        echo "fake gh: unexpected: $*" >&2; exit 99 ;;
+esac
