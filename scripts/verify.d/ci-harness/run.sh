@@ -30,7 +30,8 @@ run_json() {  # run_json id status conclusion [sha] [event]
     printf '{"databaseId":%s,"status":"%s","conclusion":"%s","event":"%s","headSha":"%s","url":"%s/%s"}' \
         "$1" "$2" "$3" "${5:-push}" "${4:-$SHA}" "$URL" "$1"
 }
-PASS=0 FAIL=0 EXTRA=""
+PASS=0 FAIL=0
+pass() { PASS=$((PASS + 1)); echo "PASS  $*"; }
 fail() { FAIL=$((FAIL + 1)); echo "FAIL  $*"; }
 # check NAME EXPECT_EXIT EXPECT_MARKER(sha-url:<run id>|stale|none) ARGS...   (scenario prepared beforehand)
 check() {
@@ -72,10 +73,10 @@ echo "harness: $T  (HEAD $SHA)"
 scenario "$LOG_OK" "[$(run_json 101 completed success)]"; stale
 check "success + N>0 -> 0 (stale replaced)" 0 sha-url:101 --ci
 grep -q -- "--workflow ios.yml" "$FAKE_GH/list-args" && grep -q -- "--commit $SHA" "$FAKE_GH/list-args" \
-    && { PASS=$((PASS + 1)); echo "PASS  gh run list called with --workflow ios.yml --commit HEAD"; } \
+    && pass "gh run list called with --workflow ios.yml --commit HEAD" \
     || fail "gh run list args: $(cat "$FAKE_GH/list-args" 2>/dev/null)"
 grep -q "run view 101 --log" "$FAKE_GH/view-args" 2>/dev/null \
-    && { PASS=$((PASS + 1)); echo "PASS  gh run view <green id> --log used for the count"; } \
+    && pass "gh run view <green id> --log used for the count" \
     || fail "gh run view args: $(cat "$FAKE_GH/view-args" 2>/dev/null)"
 
 scenario "$LOG_OK" "[$(run_json 102 completed failure)]";   stale; check "failure -> 1 (stale ci-green removed)" 1 none --ci
@@ -91,12 +92,12 @@ check "failure + in_progress -> 1 (failure wins)" 1 none --ci
 scenario "$LOG_OK" "[$(run_json 110 queued '')]" "[$(run_json 110 in_progress '')]" "[$(run_json 110 completed success)]"
 check "--wait: queued, in_progress, success -> 0" 0 sha-url:110 --ci --wait
 [[ $(nsleeps) == 2 && "$(sort -u "$FAKE_GH/sleeps")" == 20 ]] \
-    && { PASS=$((PASS + 1)); echo "PASS  --wait slept 2 x 20s before green"; } || fail "--wait sleeps: $(nsleeps)"
+    && pass "--wait slept 2 x 20s before green" || fail "--wait sleeps: $(nsleeps)"
 scenario "$LOG_OK" "[$(run_json 111 in_progress '')]"
 check "--wait: still pending at cap -> 3" 3 none --ci --wait
 s=$(nsleeps)
 (( s * 20 >= 280 && s * 20 <= 320 )) \
-    && { PASS=$((PASS + 1)); echo "PASS  --wait cap: $s sleeps x 20s = $((s * 20))s, then exit 3"; } || fail "--wait cap: $s sleeps"
+    && pass "--wait cap: $s sleeps x 20s = $((s * 20))s, then exit 3" || fail "--wait cap: $s sleeps"
 scenario "$LOG_OK" "[$(run_json 112 in_progress '')]" "[$(run_json 112 completed failure)]"
 check "--wait: in_progress then failure -> 1" 1 none --ci --wait
 scenario "$LOG_OK" "[$(run_json 113 completed failure)]"; check "--wait: completed failure -> 1, no sleep" 1 none --ci --wait
@@ -105,7 +106,7 @@ scenario "$LOG_OK" "[]";                                           stale; check 
 scenario "$LOG_OK" "[$(run_json 114 completed success "$OTHER")]"; check "only mismatched headSha -> 4" 4 none --ci
 scenario "$LOG_OK" "[]";                                           check "--wait with no run -> 4" 4 none --ci --wait
 [[ $(nsleeps) == 0 ]] \
-    && { PASS=$((PASS + 1)); echo "PASS  --wait with no run exits 4 without sleeping"; } || fail "--wait slept with no run: $(nsleeps)"
+    && pass "--wait with no run exits 4 without sleeping" || fail "--wait slept with no run: $(nsleeps)"
 scenario "$LOG_OK" "[$(run_json 115 completed success)]"; : > "$FAKE_GH/list-fail"; stale
 check "gh run list fails -> 2" 2 none --ci
 scenario "$LOG_OK" "[$(run_json 124 completed success)]"; : > "$FAKE_GH/view-fail"; stale
