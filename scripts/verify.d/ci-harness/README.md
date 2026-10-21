@@ -4,16 +4,21 @@ Regression tests for Stage C (`./scripts/verify --ci [--wait]`). `run.sh` copies
 throwaway git repo and runs it with a fake `gh` (`fake-gh`) and a fake `sleep` first on `PATH`, so no
 network, no real GitHub calls and no real waiting.
 
-## What it tests (33 cases)
+## What it tests (44 cases)
 
 - Exit codes: 0 green, 1 failed (failure, cancelled, mixed success + failure, failure + pending — failure
-  wins), 2 cannot evaluate (`gh run list` fails, `gh run view --log` fails, dirty tree, bad arguments),
+  wins), 2 cannot evaluate (`gh run list` fails, the jobs list or a job log API call fails, dirty tree,
+  bad arguments),
   3 pending (queued, in_progress), 4 no run for HEAD (no runs, only runs for another SHA).
 - `--wait`: polls every 20s until the run completes, gives up with 3 at the ~5 min cap, does not sleep on
   a completed run, exits 4 at once when no run exists, and works in either argument order.
-- Test count: the last `Executed N tests` line in the green run's log must have N > 0; a zero count, no
-  such line, or an empty log exits 1.
-- `gh` calls: `gh run list --workflow ios.yml --commit <HEAD>` and `gh run view <green id> --log`.
+- Test count: the last `Executed N tests` line across the evidence run's job logs must have N > 0; a zero
+  count, no such line, or an empty log exits 1. With two jobs, the last job's line wins.
+- Evidence run (review M1): with a push and a pull_request run both green, the push run's count and URL are
+  used and only its job logs are fetched, also through `--wait`; with only a pull_request run green, its
+  count is used and the fallback is stated. Each run's job log has a different count, so the choice shows.
+- `gh` calls: `gh run list --workflow ios.yml --commit <HEAD>`, `gh run view <run id> --json jobs`, and
+  `gh api repos/<owner>/<repo>/actions/jobs/<job id>/logs` (`fake-gh` rejects `gh run view --log`).
 - Marker ownership: `.claude/ci-green` is written as exactly `<sha> <url>` only on green, removed on a
   non-green result, left alone on bad arguments; `.claude/verify-ok` is never deleted and its mtime never
   changes.
@@ -23,9 +28,8 @@ network, no real GitHub calls and no real waiting.
 - It is manual-only. `./scripts/verify` (Stage L) does not run it, `ios.yml` does not run it, and it is not
   pinned in `manifest.txt`. A `scripts/verify` change can merge with this harness failing — run it yourself
   whenever you touch Stage C.
-- Untested paths: `gh` not on `PATH`; not inside a git repo; more than one green run for HEAD (which run's
-  log is counted — open review item M1). Log fetch failure and a failed run together with a pending one
-  are covered (see above).
+- Untested paths: `gh` not on `PATH`; not inside a git repo; `gh repo view` failing. Log fetch failure, a
+  failed run together with a pending one, and more than one green run for HEAD are covered (see above).
 
 ## Prerequisites
 

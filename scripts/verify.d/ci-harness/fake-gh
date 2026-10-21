@@ -2,8 +2,11 @@
 # Fake gh for the verify --ci harness. Scenario lives in $FAKE_GH:
 #   runs.N.json  JSON returned by the Nth `gh run list` (last file repeats)
 #   list-fail    present -> `gh run list` exits 1
-#   log          text returned by `gh run view <id> --log`
+#   jobs.<run>   job ids (one per line) returned by `gh run view <run> --json jobs`; default: one job, "<run>1"
 #   view-fail    present -> `gh run view` exits 1
+#   joblog.<job> text returned by `gh api repos/o/r/actions/jobs/<job>/logs`; default: the file `log`
+#   api-fail     present -> `gh api` exits 1
+# `gh repo view` prints o/r. `gh run view --log` is rejected (the job log API is the only log source).
 set -uo pipefail
 case "${1:-} ${2:-}" in
     "run list")
@@ -18,7 +21,17 @@ case "${1:-} ${2:-}" in
     "run view")
         printf '%s\n' "$*" >> "$FAKE_GH/view-args"
         [[ -f $FAKE_GH/view-fail ]] && { echo "HTTP 502: Bad Gateway" >&2; exit 1; }
-        [[ -f $FAKE_GH/log ]] && cat "$FAKE_GH/log"
+        [[ " $* " == *" --log "* ]] && { echo "fake gh: run view --log is not a supported log source" >&2; exit 98; }
+        if [[ -f $FAKE_GH/jobs.$3 ]]; then cat "$FAKE_GH/jobs.$3"; else echo "${3}1"; fi ;;
+    "repo view")
+        printf '%s\n' "$*" >> "$FAKE_GH/repo-args"
+        echo "o/r" ;;
+    api\ *)
+        printf '%s\n' "$*" >> "$FAKE_GH/api-args"
+        [[ -f $FAKE_GH/api-fail ]] && { echo "HTTP 502: Bad Gateway" >&2; exit 1; }
+        [[ $2 =~ ^repos/o/r/actions/jobs/([0-9]+)/logs$ ]] || { echo "fake gh: unexpected api path: $2" >&2; exit 99; }
+        if [[ -f $FAKE_GH/joblog.${BASH_REMATCH[1]} ]]; then cat "$FAKE_GH/joblog.${BASH_REMATCH[1]}"
+        elif [[ -f $FAKE_GH/log ]]; then cat "$FAKE_GH/log"; fi
         exit 0 ;;
     *)
         echo "fake gh: unexpected: $*" >&2; exit 99 ;;

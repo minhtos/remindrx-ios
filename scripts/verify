@@ -7,7 +7,11 @@
 # refreshed for the require-verify hook; on failure it is deleted.
 # Stage C never builds here and never touches verify-ok. It needs a clean tree, then reads
 # `gh run list --commit HEAD`: green only if every run for the exact SHA completed with success and
-# the run log's last "Executed N tests" line has N > 0. Green writes .claude/ci-green ("<sha> <run-url>");
+# the evidence run's last "Executed N tests" line has N > 0. The evidence run is the first green push
+# run (it tests HEAD's tree; a pull_request run tests the merge ref), else the first green run in list
+# order, which the output says. Its count comes from its job logs via the per-job API
+# (gh run view <id> --json jobs, then gh api repos/<owner>/<repo>/actions/jobs/<job>/logs; last line
+# across all jobs), not `gh run view --log`. Green writes .claude/ci-green ("<sha> <run-url>");
 # any other outcome leaves it absent. --wait polls every 20s for up to 5 minutes while runs are pending.
 #   exit 0 green | 1 failed (or 0 / no test count) | 2 cannot evaluate | 3 pending | 4 no run for HEAD
 set -euo pipefail
@@ -51,7 +55,8 @@ command -v gh >/dev/null || cannot "gh is not on PATH"
 SHA="$(git rev-parse HEAD)"
 [[ $SHA =~ ^[0-9a-f]{40}$ ]] || cannot "unexpected HEAD id '$SHA'"
 
-# Sets RESULT (green|failed|pending|none), GREEN_ID, GREEN_URL, RUNS (one "id event status/conclusion url" per line).
+# Sets RESULT (green|failed|pending|none), GREEN_ID/GREEN_URL/GREEN_EVENT (first success in list order),
+# PUSH_ID/PUSH_URL (first push success), RUNS (one "id event status/conclusion url" per line).
 classify() {
     local lines id status conclusion event url failed=0 pending=0
     lines="$(gh run list --workflow "$WORKFLOW" --commit "$SHA" --limit 50 \
@@ -59,14 +64,15 @@ classify() {
         --jq ".[] | select(.headSha == \"$SHA\")
                   | \"\(.databaseId) \(.status) \(if (.conclusion // \"\") == \"\" then \"-\" else .conclusion end) \(.event) \(.url)\"")" \
         || cannot "gh run list failed (auth, network or API error)"
-    RUNS="" GREEN_ID="" GREEN_URL=""
+    RUNS="" GREEN_ID="" GREEN_URL="" GREEN_EVENT="" PUSH_ID="" PUSH_URL=""
     while read -r id status conclusion event url; do
         [[ -n $id ]] || continue
         RUNS+="  run $id [$event] $status/$conclusion $url"$'\n'
         if [[ $status != completed ]]; then
             pending=1
         elif [[ $conclusion == success ]]; then
-            [[ -n $GREEN_ID ]] || { GREEN_ID=$id; GREEN_URL=$url; }
+            [[ -n $GREEN_ID ]] || { GREEN_ID=$id; GREEN_URL=$url; GREEN_EVENT=$event; }
+            [[ $event != push || -n $PUSH_ID ]] || { PUSH_ID=$id; PUSH_URL=$url; }
         else
             failed=1
         fi
@@ -106,16 +112,31 @@ case $RESULT in
         exit 3 ;;
 esac
 
-# Every run for HEAD succeeded: require a non-zero test count from the log (streamed, never stored).
-COUNT="$(gh run view "$GREEN_ID" --log | { grep -Eo 'Executed [0-9]+ tests?' || true; } | tail -n 1 | tr -cd '0-9')" \
-    || cannot "gh run view $GREEN_ID --log failed"
+# Every run for HEAD succeeded. Evidence: the push run (HEAD's tree), else the first green run.
+if [[ -n $PUSH_ID ]]; then
+    GREEN_ID=$PUSH_ID GREEN_URL=$PUSH_URL GREEN_EVENT=push
+else
+    echo "verify --ci: no push run for $SHA succeeded; falling back to the first green run in list order ($GREEN_URL [$GREEN_EVENT]) for the test count."
+fi
+# Require a non-zero test count from its job logs (per-job API; streamed, never stored).
+REPO="$(gh repo view --json nameWithOwner --jq .nameWithOwner)" || cannot "gh repo view failed"
+[[ $REPO =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$ ]] || cannot "unexpected repository name '$REPO'"
+JOBS="$(gh run view "$GREEN_ID" --json jobs --jq '.jobs[].databaseId')" \
+    || cannot "gh run view $GREEN_ID --json jobs failed"
+COUNT=""
+for job in $JOBS; do
+    [[ $job =~ ^[0-9]+$ ]] || cannot "unexpected job id '$job' for run $GREEN_ID"
+    n="$(gh api "repos/$REPO/actions/jobs/$job/logs" | { grep -Eo 'Executed [0-9]+ tests?' || true; } | tail -n 1 | tr -cd '0-9')" \
+        || cannot "gh api repos/$REPO/actions/jobs/$job/logs failed"
+    [[ -z $n ]] || COUNT=$n
+done
 if [[ -z $COUNT ]]; then
-    echo "verify --ci: FAILED — $GREEN_URL succeeded but its log has no 'Executed N tests' line; not green."
+    echo "verify --ci: FAILED — $GREEN_URL succeeded but its job logs have no 'Executed N tests' line; not green."
     exit 1
 elif ((10#$COUNT == 0)); then
-    echo "verify --ci: FAILED — $GREEN_URL succeeded but its log's last 'Executed N tests' line reports 0 tests; not green."
+    echo "verify --ci: FAILED — $GREEN_URL succeeded but the last 'Executed N tests' line in its job logs reports 0 tests; not green."
     exit 1
 fi
 mkdir -p "$(dirname "$CI_MARKER")"
 echo "$SHA $GREEN_URL" > "$CI_MARKER"
-echo "verify --ci: CI green for $SHA: $GREEN_URL — $((10#$COUNT)) tests executed. GitHub Actions build+test on a macOS runner; not run locally, no real-device test."
+echo "verify --ci: CI green for $SHA: $GREEN_URL [$GREEN_EVENT] — $((10#$COUNT)) tests executed. GitHub Actions build+test on a macOS runner; not run locally, no real-device test."
