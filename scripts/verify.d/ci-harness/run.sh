@@ -136,8 +136,9 @@ log_n() { printf 'test\tRun xcodebuild\t2026-10-18T00:00:01Z \t Executed %s test
 scenario "" "[$(run_json 202 completed success "$SHA" pull_request),$(run_json 201 completed success)]"
 log_n 193 > "$FAKE_GH/joblog.2011"; log_n 42 > "$FAKE_GH/joblog.2021"; stale
 check "push + PR green, PR listed first -> push evidence" 0 sha-url:201 --ci
-[[ $OUT == *"193 tests executed"* && $OUT != *"42 tests"* ]] \
-    && pass "push + PR green: push run's count (193) reported, not the PR's (42)" || fail "push + PR count: $OUT"
+[[ $OUT == *"193 tests executed"* && $OUT != *"42 tests"* && $OUT != *"no push run"* ]] \
+    && pass "push + PR green: push run's count (193) reported, not the PR's (42), no fallback note" \
+    || fail "push + PR count/fallback: $OUT"
 [[ "$(cat "$FAKE_GH/api-args" 2>/dev/null)" == "api repos/o/r/actions/jobs/2011/logs" ]] \
     && pass "push + PR green: only the push run's job log fetched" \
     || fail "push + PR api args: $(cat "$FAKE_GH/api-args" 2>/dev/null)"
