@@ -12,7 +12,9 @@
 # order, which the output says. Its count comes from its job logs via the per-job API
 # (gh run view <id> --json jobs, then gh api repos/<owner>/<repo>/actions/jobs/<job>/logs; last line
 # across all jobs), not `gh run view --log`. Green writes .claude/ci-green ("<sha> <run-url>");
-# any other outcome leaves it absent. --wait polls every 20s for up to 5 minutes while runs are pending.
+# any other Stage C outcome leaves it absent, except a usage error (exit 2), which exits before the
+# marker is touched, so a stale one survives an argument typo; it stays bound to its SHA and cannot
+# certify another commit. --wait polls every 20s for up to 5 minutes while runs are pending.
 #   exit 0 green | 1 failed (or 0 / no test count) | 2 cannot evaluate | 3 pending | 4 no run for HEAD
 set -euo pipefail
 
