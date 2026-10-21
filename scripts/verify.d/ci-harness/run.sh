@@ -32,7 +32,7 @@ run_json() {  # run_json id status conclusion [sha] [event]
 }
 PASS=0 FAIL=0 EXTRA=""
 fail() { FAIL=$((FAIL + 1)); echo "FAIL  $*"; }
-# check NAME EXPECT_EXIT EXPECT_MARKER(sha-url|stale|none) ARGS...   (scenario prepared beforehand)
+# check NAME EXPECT_EXIT EXPECT_MARKER(sha-url:<run id>|stale|none) ARGS...   (scenario prepared beforehand)
 check() {
     local name=$1 want=$2 marker=$3; shift 3
     : > "$VOK"; touch -d '2026-01-01 00:00:00.123456789' "$VOK"
@@ -40,8 +40,9 @@ check() {
     before=$(stat -c '%y' "$VOK")
     out=$(cd "$REPO" && PATH="$BIN:$PATH" FAKE_GH="$FAKE_GH" ./scripts/verify "$@" 2>&1); rc=$?
     [[ $rc == "$want" ]] || probs+=("exit $rc, want $want")
-    if [[ $marker == sha-url ]]; then
-        [[ -f $CIG && "$(cat "$CIG")" == "$SHA $URL/"* ]] || probs+=("ci-green missing/wrong: $(cat "$CIG" 2>/dev/null || echo '<absent>')")
+    if [[ $marker == sha-url:* ]]; then
+        [[ -f $CIG && "$(cat "$CIG")" == "$SHA $URL/${marker#sha-url:}" ]] \
+            || probs+=("ci-green missing/wrong: $(cat "$CIG" 2>/dev/null || echo '<absent>')")
     elif [[ $marker == stale ]]; then
         [[ "$(cat "$CIG" 2>/dev/null)" == "stale-sha stale-url" ]] || probs+=("ci-green touched")
     else
@@ -53,7 +54,7 @@ check() {
         fail "$(printf '%-46s %s' "$name" "${probs[*]}")"
     else
         PASS=$((PASS + 1)); printf 'PASS  %-46s exit %s, verify-ok mtime unchanged%s\n' "$name" "$rc" \
-            "$([[ $marker == sha-url ]] && echo ", ci-green='$(cat "$CIG")'")"
+            "$([[ $marker == sha-url:* ]] && echo ", ci-green='$(cat "$CIG")'")"
     fi
     [[ -n ${VERBOSE:-} || ${#probs[@]} -gt 0 ]] && printf '      | %s\n' "${out//$'\n'/$'\n      | '}"
     return 0
@@ -69,7 +70,7 @@ nsleeps() { if [[ -f $FAKE_GH/sleeps ]]; then wc -l < "$FAKE_GH/sleeps"; else ec
 
 echo "harness: $T  (HEAD $SHA)"
 scenario "$LOG_OK" "[$(run_json 101 completed success)]"; stale
-check "success + N>0 -> 0 (stale replaced)" 0 sha-url --ci
+check "success + N>0 -> 0 (stale replaced)" 0 sha-url:101 --ci
 grep -q -- "--workflow ios.yml" "$FAKE_GH/list-args" && grep -q -- "--commit $SHA" "$FAKE_GH/list-args" \
     && { PASS=$((PASS + 1)); echo "PASS  gh run list called with --workflow ios.yml --commit HEAD"; } \
     || fail "gh run list args: $(cat "$FAKE_GH/list-args" 2>/dev/null)"
@@ -85,8 +86,10 @@ scenario "$LOG_OK" "[$(run_json 106 queued '')]";      stale; check "queued -> 3
 scenario "$LOG_OK" "[$(run_json 107 in_progress '')]"; check "in_progress -> 3" 3 none --ci
 scenario "$LOG_OK" "[$(run_json 108 completed success),$(run_json 109 in_progress '' "$SHA" pull_request)]"
 check "success + in_progress -> 3" 3 none --ci
+scenario "$LOG_OK" "[$(run_json 122 completed failure),$(run_json 123 in_progress '' "$SHA" pull_request)]"; stale
+check "failure + in_progress -> 1 (failure wins)" 1 none --ci
 scenario "$LOG_OK" "[$(run_json 110 queued '')]" "[$(run_json 110 in_progress '')]" "[$(run_json 110 completed success)]"
-check "--wait: queued, in_progress, success -> 0" 0 sha-url --ci --wait
+check "--wait: queued, in_progress, success -> 0" 0 sha-url:110 --ci --wait
 [[ $(nsleeps) == 2 && "$(sort -u "$FAKE_GH/sleeps")" == 20 ]] \
     && { PASS=$((PASS + 1)); echo "PASS  --wait slept 2 x 20s before green"; } || fail "--wait sleeps: $(nsleeps)"
 scenario "$LOG_OK" "[$(run_json 111 in_progress '')]"
@@ -101,8 +104,12 @@ scenario "$LOG_OK" "[$(run_json 113 completed failure)]"; check "--wait: complet
 scenario "$LOG_OK" "[]";                                           stale; check "no runs -> 4" 4 none --ci
 scenario "$LOG_OK" "[$(run_json 114 completed success "$OTHER")]"; check "only mismatched headSha -> 4" 4 none --ci
 scenario "$LOG_OK" "[]";                                           check "--wait with no run -> 4" 4 none --ci --wait
+[[ $(nsleeps) == 0 ]] \
+    && { PASS=$((PASS + 1)); echo "PASS  --wait with no run exits 4 without sleeping"; } || fail "--wait slept with no run: $(nsleeps)"
 scenario "$LOG_OK" "[$(run_json 115 completed success)]"; : > "$FAKE_GH/list-fail"; stale
 check "gh run list fails -> 2" 2 none --ci
+scenario "$LOG_OK" "[$(run_json 124 completed success)]"; : > "$FAKE_GH/view-fail"; stale
+check "gh run view --log fails -> 2" 2 none --ci
 scenario "$LOG_ZERO" "[$(run_json 116 completed success)]"; stale; check "success + last 'Executed 0 tests' -> 1" 1 none --ci
 scenario "$LOG_NONE" "[$(run_json 117 completed success)]"; check "success + no Executed line -> 1" 1 none --ci
 scenario "" "[$(run_json 118 completed success)]";          check "success + empty log -> 1" 1 none --ci
@@ -118,7 +125,7 @@ for a in --bogus --CI --wait "--ci --bogus" "--ci extra"; do
     check "args '$a' -> 2, no marker touched" 2 stale $a
     [[ -e $FAKE_GH/calls ]] && fail "'$a' reached gh"
 done
-scenario "$LOG_OK" "[$(run_json 121 completed success)]"; check "--wait --ci (either order) -> 0" 0 sha-url --wait --ci
+scenario "$LOG_OK" "[$(run_json 121 completed success)]"; check "--wait --ci (either order) -> 0" 0 sha-url:121 --wait --ci
 
 echo "harness: $PASS passed, $FAIL failed"
 ((FAIL == 0))

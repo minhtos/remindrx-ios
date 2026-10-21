@@ -3,6 +3,7 @@
 #   runs.N.json  JSON returned by the Nth `gh run list` (last file repeats)
 #   list-fail    present -> `gh run list` exits 1
 #   log          text returned by `gh run view <id> --log`
+#   view-fail    present -> `gh run view` exits 1
 set -uo pipefail
 case "${1:-} ${2:-}" in
     "run list")
@@ -16,6 +17,7 @@ case "${1:-} ${2:-}" in
         if [[ -n $jqexpr ]]; then jq -r "$jqexpr" < "$f"; else cat "$f"; fi ;;
     "run view")
         printf '%s\n' "$*" >> "$FAKE_GH/view-args"
+        [[ -f $FAKE_GH/view-fail ]] && { echo "HTTP 502: Bad Gateway" >&2; exit 1; }
         [[ -f $FAKE_GH/log ]] && cat "$FAKE_GH/log"
         exit 0 ;;
     *)
