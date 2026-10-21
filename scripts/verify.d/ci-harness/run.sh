@@ -6,6 +6,7 @@ set -uo pipefail
 SRC=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$SRC/../../.." && pwd)
 SUT=${1:-$ROOT/scripts/verify}
+[[ -f $SUT ]] || { echo "harness: verify script not found: $SUT" >&2; exit 2; }
 RUNS=${CI_HARNESS_RUNS:-$ROOT/.work/ci-harness/runs}
 mkdir -p "$RUNS"
 T=$(mktemp -d "$RUNS/run.XXXXXX")
