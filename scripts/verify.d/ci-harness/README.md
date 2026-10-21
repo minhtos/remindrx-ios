@@ -51,8 +51,8 @@ VERBOSE=1 bash scripts/verify.d/ci-harness/run.sh  # show output for passing cas
 ```
 
 It prints one `PASS`/`FAIL` line per case and `harness: N passed, M failed`, and exits non-zero on any
-failure. If the verify-script path does not exist, it prints `harness: verify script not found: <path>` and
-exits 2 before any case runs.
+failure. If the verify-script path does not exist or is not readable, it prints
+`harness: verify script not found or not readable: <path>` and exits 2 before any case runs.
 
 ## Side effects
 
