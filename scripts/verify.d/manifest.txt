@@ -53,6 +53,8 @@
 # NotificationBudgetTests (FakeReminderCenter gains removeDelivered(ids:); no test case changed), README;
 # HorizonNoticeTests.swift added. Second commit: HorizonNoticeTests copy test checks a slot still ahead
 # (run 39718537008 failed on the already-passed 08:00 slot of the opening day).
+# Updated by chore/push-only-ci (2026-10-22, Actions quota exhausted): .github/workflows/ios.yml triggers are push
+# (paths-ignore '**.md') + workflow_dispatch instead of [push, pull_request]; nothing else in the workflow changed.
 6df92bd8599fcb7381117c4a64bb095b6cea6402ae6cacabc1a0176533d9308d  MedReminder/Models/NotificationBudget.swift
 610ad7d27ae80f871ea87b8dedadd278dde181f8201a6e5adcb2effb1dd8f46a  MedReminder/Models/Onboarding.swift
 a2784ab99182fdadf009c7da81e0d5fb18a6a7f87d448f621a7edc969f714ee5  MedReminder/Models/RefillPlanner.swift
@@ -61,7 +63,7 @@ a770c3500429b022a202a9944c441f4a7a74c8c1c5f51a483884ec918966943e  MedReminder/Vi
 a8d31d8a62ac3d9d107a5fb1706914c49434a9a566455ae10b564b72f69e649a  README.md
 84080cf41969199afb9aafc2f184266195c18b1bc0279c13e8048aef14fdcdac  project.yml
 92ee32fa53c3bb2465d6d3c90829b07933f1321bb4dbd50a4ee6b58e0e69ff6b  scripts/make_appicon.py
-dfaf4c027776737b5a4f9bf4c0aad2c86a5ea0d18155f260b26cc9c1571f004f  .github/workflows/ios.yml
+53fa9f056447eb33f9d1c13274e68c4df1c7eeedfee844c3762d6d1e550cbc5e  .github/workflows/ios.yml
 a3ee191d4e9ea80785980822bcdad8c18dbb6f2938549bc9db2ef5ea3f64478d  .gitignore
 f0cd334b4ca178b9fe233a7b293b1ff1b478ffb5f7ba7488c87c548722e13692  DESIGN.md
 30c9e7da4ff28ec4be9742f990942c435c87d3c52e0ed850abb6270fbb5b825a  MedReminder/App/MedReminderApp.swift

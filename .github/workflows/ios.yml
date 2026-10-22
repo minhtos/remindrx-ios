@@ -1,5 +1,9 @@
 name: iOS
-on: [push, pull_request]
+on:
+  push:
+    paths-ignore:
+      - '**.md'
+  workflow_dispatch:
 jobs:
   test:
     # Pinned toolchain: the macos-26 image with Xcode 26.6 selected via DEVELOPER_DIR.
