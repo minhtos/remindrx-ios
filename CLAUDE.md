@@ -24,6 +24,10 @@ iOS medication reminder: scan a prescription label, confirm the parsed direction
 - This VM cannot build or test iOS. GitHub Actions on a macOS runner is the only build/test evidence. Never claim
   "builds" or "tests pass" without a green run for that exact SHA, with the run URL quoted.
 - CI (`ios.yml`) is pinned to the `macos-26` runner image + Xcode 26.6 (`DEVELOPER_DIR`; the job fails fast on any other Xcode).
+- CI runs on push only: no `pull_request` runs since PR #25 (2026-10-22). A push that touches only `.md` files
+  starts no run (`paths-ignore`). To certify a docs-only head, dispatch the workflow manually
+  (`gh workflow run ios.yml --ref <branch>`, `workflow_dispatch`); Stage C accepts that run through its fallback.
+  The merge gate is a green run for the exact head SHA.
 - Two-stage gate:
   - Stage L — `./scripts/verify`: source-level checks; writes `.claude/verify-ok` on pass (required before commit).
   - Stage C — `./scripts/verify --ci [--wait]`: checks the `ios.yml` run for HEAD; needs a clean tree; writes
