@@ -31,7 +31,8 @@ iOS medication reminder: scan a prescription label, confirm the parsed direction
     the global hook `~/.claude/hooks/require-ci-green.sh` (opt-in per project via `.project.json` `conventions.ci`).
     `--ci` never touches `verify-ok`.
   - `--ci` exit codes: 0 green, 1 failed, 2 cannot evaluate / usage error, 3 pending, 4 no run for HEAD.
-    Exit 2 also covers git, gh or filesystem failures (an ERR trap backstops any unchecked one).
+    Exit 2 also covers git, gh or filesystem failures (an ERR trap backstops any unchecked one; a signal
+    still exits 128+N).
 - Manifest ritual: a deliberate change to any file listed in `scripts/verify.d/manifest.txt` updates its hash and adds
   a dated changelog comment in the same change.
 - Safety spec:

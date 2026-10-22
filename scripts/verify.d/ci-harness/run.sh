@@ -200,19 +200,21 @@ cp "$T/index.good" "$REPO/.git/index"
 scenario "$LOG_OK" "[$(run_json 127 completed success)]"; stale
 CLOSE_STDOUT=1 check "stdout closed (ERR trap backstop) -> 2" 2 none --ci
 one_cannot "stdout closed" "unexpected failure"
-# The one unchecked $(...): the trap must speak once (main shell), not again from inside the subshell.
+# The only unchecked $(...) whose failure fails the outer command: the trap must report once (main shell),
+# not again from inside the subshell.
 scenario "$LOG_OK" "[$(run_json 131 completed success)]"; : > "$FAKE_GH/dirname-fail"; stale
 check "marker dir unresolvable (dirname fails) -> 2" 2 none --ci
 one_cannot "dirname fails" "unexpected failure"
 if [[ $(id -u) == 0 ]]; then
     echo "SKIP  read-only .claude/ cases (4 checks): running as root, so chmod cannot deny the write"
 else
-    scenario "$LOG_OK" "[$(run_json 128 completed success)]"; stale; chmod a-w "$REPO/.claude"
+    trap 'chmod u+w "$T/repo/.claude"' EXIT  # an interrupted run still leaves the scratch dir deletable
+    scenario "$LOG_OK" "[$(run_json 128 completed success)]"; stale; chmod u-w "$REPO/.claude"
     check "read-only .claude/ + stale ci-green -> 2" 2 stale --ci
     one_cannot "read-only .claude/ + stale" "cannot remove stale ci-green"
     [[ -e $FAKE_GH/calls ]] && fail "un-removable stale ci-green reached gh run list"
     chmod u+w "$REPO/.claude"
-    scenario "$LOG_OK" "[$(run_json 129 completed success)]"; chmod a-w "$REPO/.claude"
+    scenario "$LOG_OK" "[$(run_json 129 completed success)]"; chmod u-w "$REPO/.claude"
     check "read-only .claude/, green -> 2 (marker unwritable)" 2 none --ci
     one_cannot "read-only .claude/, green" "CI green but could not write .claude/ci-green"
     chmod u+w "$REPO/.claude"

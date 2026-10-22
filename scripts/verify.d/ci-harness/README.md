@@ -16,8 +16,9 @@ case asks for it; otherwise it runs the real one.
   called, no marker — it used to read as a clean tree and could go green); a repo with no commits
   (`git rev-parse HEAD` fails); a read-only `.claude/` with a stale `ci-green` (it can't be removed, so it
   survives) and without one (green, but the marker can't be written). The ERR-trap backstop is covered by
-  closing stdout (the first `printf` fails) and by `dirname` failing inside the one unchecked `$(...)` (the
-  trap must report once, not again from the subshell). Running as root skips the 4 read-only checks.
+  closing stdout (the first `printf` fails; a write error, not SIGPIPE — signals bypass the trap) and by
+  `dirname` failing inside the only unchecked `$(...)` whose failure fails the outer command (the trap must
+  report once, not again from the subshell). Running as root skips the 4 read-only checks.
 - `--wait`: polls every 20s until the run completes, gives up with 3 at the ~5 min cap, does not sleep on
   a completed run, exits 4 at once when no run exists, and works in either argument order.
 - Test count: the last `Executed N tests` line across the evidence run's job logs must have N > 0; a zero

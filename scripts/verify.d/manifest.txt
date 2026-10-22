@@ -47,6 +47,8 @@
 # Updated by fix/verify-exit-contract (2026-10-21, item #7 / review L2): scripts/verify Stage C checks the stale
 # ci-green removal, git status (a failed status no longer reads as a clean tree), git rev-parse HEAD, the --wait
 # sleep and the ci-green write, and a Stage C ERR trap (set -E) turns any other failure into exit 2. Stage L unchanged.
+# Second commit on fix/verify-exit-contract (2026-10-21, /review L1/L2/N5): header names the signal limit and the
+# fresh-marker-on-final-print-failure case; trap comment credits the $BASHPID check. Comments only.
 07e409a236f49c6a77ad38f70be77a0918b5fba74ab02066de074a752e29e246  MedReminder/Models/NotificationBudget.swift
 610ad7d27ae80f871ea87b8dedadd278dde181f8201a6e5adcb2effb1dd8f46a  MedReminder/Models/Onboarding.swift
 a2784ab99182fdadf009c7da81e0d5fb18a6a7f87d448f621a7edc969f714ee5  MedReminder/Models/RefillPlanner.swift
@@ -97,4 +99,4 @@ b60e0e1f6d6eb02771360410dde54d1b323ab4ad724677e0cfb6b55c4efcb7d3  MedReminderTes
 a4f9cd4ab944c4286da0a3772ef3748f167abcc94ecbb0d017acf20c84b4c40d  MedReminder/Models/TimingReview.swift
 be1d9d76de2215b7e789417c090b5872bbd9abc153892cc433783b8ba03ea236  MedReminder/Views/TimingReviewView.swift
 21dd151fe16bcb587e3726be17ce0bf65bad4a1623be26b836fe906cf2d285dd  MedReminderTests/TimingReviewTests.swift
-d2ef7f8d98b49f003577fcc966a0fa792bede396ea39303c0b6006e1607c2110  scripts/verify
+e214e8f017b155f79bb9c464c9f3f5b322c2a3ee4f61e759c2969168ecf84504  scripts/verify

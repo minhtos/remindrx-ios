@@ -14,11 +14,13 @@
 # across all jobs), not `gh run view --log`. Green writes .claude/ci-green ("<sha> <run-url>");
 # any other Stage C outcome leaves it absent, except a usage error (exit 2), which exits before the
 # marker is touched, so a stale one survives an argument typo; it records only its own SHA. A stale
-# marker that cannot be removed also survives, with exit 2.
+# marker that cannot be removed also survives, with exit 2, and so does a fresh one if only the final
+# "CI green" line fails to print (exit 2; the marker is still true for that SHA).
 # --wait polls every 20s for up to 5 minutes while runs are pending.
 #   exit 0 green | 1 failed (or 0 / no test count) | 2 cannot evaluate / usage error | 3 pending | 4 no run for HEAD
 # "Cannot evaluate" includes infrastructure and tooling failures (git, gh, filesystem): each known call site
-# is checked, and an ERR trap turns any other failure in Stage C into exit 2, never a foreign exit code.
+# is checked, and an ERR trap turns any other failure in Stage C into exit 2, never a foreign exit code
+# (a signal such as SIGPIPE or SIGINT bypasses the trap and still exits 128+N, with no marker written).
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -53,7 +55,7 @@ fi
 # ---- Stage C ----
 cannot() { echo "verify --ci: CANNOT EVALUATE — $*" >&2; exit 2; }
 # Backstop for failures not checked below. -E carries the trap into classify(); $(...) subshells inherit
-# it too, so it acts only in the main shell and leaves a failed substitution to its caller's check.
+# it too, and the $BASHPID check makes it act only in the main shell, so each failure is reported once.
 set -E
 trap 'rc=$?; [[ $BASHPID != "$$" ]] || cannot "unexpected failure (exit $rc): $BASH_COMMAND"' ERR
 rm -f "$CI_MARKER" || cannot "cannot remove stale ci-green"
