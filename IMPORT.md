@@ -196,6 +196,10 @@ The project root now holds `MedReminder/`, `MedReminderTests/`, `.github/`, `REA
   - no test-count summary or `.xcresult` upload, and nothing fails on 0 executed tests
 
   These are Stage C edits and need CI to validate.
+  - Resolved 2026-10-21 (item #6, branch `fix/ios-yml-pinning`): pinned to the `macos-26` image + Xcode 26.6 (not
+    `macos-15`), simulator chosen dynamically with its runtime capped at the pinned SDK, test count in the step summary,
+    `.xcresult` uploaded (14 days), and the job fails on a missing or zero test count. (The hard-coded simulator name
+    was already gone.)
 - **F5. DESIGN.md soft deviations** (not failing; PLAN only gates hex colours and fixed font sizes):
   - Views use some numeric literals (`opacity(0.12)`, `spacing: 0`, `0.85` swipe threshold, `spring(duration: 0.25)`).
   - Some views use text styles not routed through `Theme.Font` (`.title2`, `.title3`, `.largeTitle` in AddMedicationView/SwipeToConfirm).
