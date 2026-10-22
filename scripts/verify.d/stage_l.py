@@ -319,9 +319,9 @@ def check_manifest(root, rep):
         rep.add('PASS', 'manifest: required paths', f'{n} files present')
     if changed:
         rep.add('FAIL', 'manifest: hashes match import',
-                f'changed since import: {", ".join(changed)} (if intended, update manifest.txt in the same change)')
+                f'hash differs from manifest.txt: {", ".join(changed)} (if intended, update manifest.txt in the same change)')
     elif not missing:
-        rep.add('PASS', 'manifest: hashes match import', 'all files byte-identical to tmm.zip')
+        rep.add('PASS', 'manifest: hashes match import', 'every listed file matches its manifest.txt hash')
 
 
 def check_project_yml(root, rep):

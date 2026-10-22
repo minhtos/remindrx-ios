@@ -6,7 +6,12 @@ set -uo pipefail
 SRC=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$SRC/../../.." && pwd)
 SUT=${1:-$ROOT/scripts/verify}
-[[ -f $SUT && -r $SUT ]] || { echo "harness: verify script not found or not readable: $SUT" >&2; exit 2; }
+[[ -f $SUT && -r $SUT ]] || { echo "harness: verify script not a readable regular file: $SUT" >&2; exit 2; }
+copy_sut() {  # copy_sut DIR — a failed copy would leave the cases running against a missing or non-executable script
+    local err
+    err=$({ cp "$SUT" "$1/scripts/verify" && chmod +x "$1/scripts/verify"; } 2>&1) \
+        || { echo "harness: cannot copy verify script to $1/scripts/verify: ${err//$'\n'/ }" >&2; exit 2; }
+}
 RUNS=${CI_HARNESS_RUNS:-$ROOT/.work/ci-harness/runs}
 mkdir -p "$RUNS"
 T=$(mktemp -d "$RUNS/run.XXXXXX")
@@ -18,7 +23,7 @@ printf '#!/bin/bash\necho "$*" >> "$FAKE_GH/sleeps"\n[[ ! -f $FAKE_GH/sleep-fail
 printf '#!/bin/bash\n[[ -f ${FAKE_GH:-}/dirname-fail && $1 == */ci-green ]] && exit 1\nexec %q "$@"\n' \
     "$(command -v dirname)" > "$BIN/dirname"
 chmod +x "$BIN/gh" "$BIN/sleep" "$BIN/dirname"
-cp "$SUT" "$REPO/scripts/verify"; chmod +x "$REPO/scripts/verify"
+copy_sut "$REPO"
 printf '.claude/\n' > "$REPO/.gitignore"
 G() { git -C "$REPO" -c user.name=harness -c user.email=harness@example.com "$@"; }
 G init -q; G add -A; G commit -q -m init
@@ -220,13 +225,27 @@ else
     chmod u+w "$REPO/.claude"
 fi
 # A repo with no commits: everything is excluded so the tree reads clean and `git rev-parse HEAD` is reached.
-U=$T/unborn; mkdir -p "$U/scripts" "$U/.claude"; cp "$SUT" "$U/scripts/verify"; chmod +x "$U/scripts/verify"
+U=$T/unborn; mkdir -p "$U/scripts" "$U/.claude"; copy_sut "$U"
 git -C "$U" init -q; mkdir -p "$U/.git/info"; printf '*\n' > "$U/.git/info/exclude"
 R0=$REPO V0=$VOK C0=$CIG; REPO=$U VOK=$U/.claude/verify-ok CIG=$U/.claude/ci-green
 scenario "$LOG_OK" "[$(run_json 130 completed success)]"; stale
 check "repo with no commits (unborn HEAD) -> 2" 2 none --ci
 one_cannot "no commits" "git rev-parse HEAD failed"
 REPO=$R0 VOK=$V0 CIG=$C0
+
+# The harness itself: a failed copy of the script under test stops it with one stderr line and exit 2,
+# before any case runs. A nested run with a fake cp that fails only for the scripts/verify destination.
+if [[ -z ${CI_HARNESS_NESTED:-} ]]; then
+    F=$T/fail-cp; mkdir -p "$F"
+    printf '#!/bin/bash\n[[ ${@: -1} == */scripts/verify ]] && { echo "cp: fake failure" >&2; exit 1; }\nexec %q "$@"\n' \
+        "$(command -v cp)" > "$F/cp"; chmod +x "$F/cp"
+    out=$(CI_HARNESS_NESTED=1 CI_HARNESS_RUNS=$T/nested PATH="$F:$PATH" bash "$SRC/run.sh" "$SUT" 2> "$F/err"); rc=$?
+    err=$(cat "$F/err")
+    [[ $rc == 2 && -z $out && $err == "harness: cannot copy verify script to "*"/scripts/verify: cp: fake failure" \
+        && $(wc -l < "$F/err") == 1 ]] \
+        && pass "harness: SUT copy fails -> one stderr line, exit 2, no cases run" \
+        || fail "harness: SUT copy fails: exit $rc, stderr '$err', stdout $(wc -l <<< "$out") lines"
+fi
 
 echo "harness: $PASS passed, $FAIL failed"
 ((FAIL == 0))
