@@ -166,7 +166,7 @@ final class HorizonNoticeTests: XCTestCase {
         XCTAssertEqual(n?.body, "Open RemindRx to set up your next few days of dose reminders.")
         XCTAssertFalse((n?.title ?? "").contains("Lisinopril"))
         XCTAssertFalse((n?.body ?? "").contains("Lisinopril"))
-        XCTAssertEqual(center.pending["\(Reminder.slotPrefix)20261021-480"]?.body, "Lisinopril 10 mg")   // doses still do
+        XCTAssertEqual(center.pending["\(Reminder.slotPrefix)20261023-480"]?.body, "Lisinopril 10 mg")   // doses still do
     }
 
     func testCustomWakeAcrossDSTMatchesDoseReminderArithmetic() {

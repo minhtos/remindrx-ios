@@ -51,7 +51,8 @@
 # fresh-marker-on-final-print-failure case; trap comment credits the $BASHPID check. Comments only.
 # Updated by feat/horizon-notice (2026-10-21, end-of-horizon notice): NotificationBudget, NotificationScheduler,
 # NotificationBudgetTests (FakeReminderCenter gains removeDelivered(ids:); no test case changed), README;
-# HorizonNoticeTests.swift added.
+# HorizonNoticeTests.swift added. Second commit: HorizonNoticeTests copy test checks a slot still ahead
+# (run 39718537008 failed on the already-passed 08:00 slot of the opening day).
 6df92bd8599fcb7381117c4a64bb095b6cea6402ae6cacabc1a0176533d9308d  MedReminder/Models/NotificationBudget.swift
 610ad7d27ae80f871ea87b8dedadd278dde181f8201a6e5adcb2effb1dd8f46a  MedReminder/Models/Onboarding.swift
 a2784ab99182fdadf009c7da81e0d5fb18a6a7f87d448f621a7edc969f714ee5  MedReminder/Models/RefillPlanner.swift
@@ -88,7 +89,7 @@ c0e98eb4738130b2866115b35d09316e53cfe2dda2d8921391e40957e0e89201  MedReminder/Vi
 9fbec137d6d44491356b2033c257850c051a242b895b4db6949bc7b65c212536  MedReminderTests/LabelInterpreterTests.swift
 b336dd1bdd39edb8ae7de4291a0dd5571446c48b27e45836c1474537087d4c93  MedReminderTests/MedicationDraftTests.swift
 b27fd9598712083ed3bcd6fa51891b4661554ce41afe0fd8bf5e44894df6f85c  MedReminderTests/NotificationBudgetTests.swift
-d9641b85ef95d7fd19285b8aca4e80bfb01b5cc16888194b067dea4395ed9218  MedReminderTests/HorizonNoticeTests.swift
+c730bcfa01fb0c0f83464019f258a244da6d0b8f2906c57c3433de3437218fc7  MedReminderTests/HorizonNoticeTests.swift
 028c42908bc5b7d3fe3887d50152c9f292380fdca063f4dbe439fff4f2611a46  MedReminderTests/OnboardingTests.swift
 98c0b4fc31e22c857752e5d7174298d5b409cbe3213acba43d2b92f19ba7157c  MedReminderTests/RefillPlannerTests.swift
 15359dab789bd0574fbe1248a7d3a45a407c0060066ad089f867b7204617f879  MedReminderTests/RefillSchedulingTests.swift
