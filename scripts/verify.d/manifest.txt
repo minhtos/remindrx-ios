@@ -1,5 +1,5 @@
-# Pristine import of tmm.zip (sha256 b81c7872d7104b3c0eae16deb2168d22cd115485f11c7c8625f5d720773c2fa2),
-# imported 2026-10-17. Hashes come from the zip members. Every listed path must exist.
+# SHA-256 pins checked by Stage L (stage_l.py check_manifest): every listed path must exist and match its hash.
+# Seeded 2026-10-17 from the original source import (IMPORT.md); later files and hashes come from the changes below.
 # A deliberate change to a listed file updates its line here in the same change, so review sees it.
 # Updated by fix/unreadable-frequency-confirmation: Models, LabelInterpreter, AddMedication/MedicationForm/
 # Medications views, LabelInterpreterTests; MedicationDraftTests added.
