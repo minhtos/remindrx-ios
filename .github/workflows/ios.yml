@@ -2,25 +2,86 @@ name: iOS
 on: [push, pull_request]
 jobs:
   test:
-    runs-on: macos-latest
+    # Pinned toolchain: the macos-26 image with Xcode 26.6 selected via DEVELOPER_DIR.
+    runs-on: macos-26
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
     steps:
       - uses: actions/checkout@v4
+      - name: Require the pinned Xcode 26.6
+        id: xcode
+        run: |
+          OUT="$(xcodebuild -version)"
+          echo "$OUT"
+          FIRST="${OUT%%$'\n'*}"
+          echo "version=$FIRST" >> "$GITHUB_OUTPUT"
+          if [[ "$FIRST" != "Xcode 26.6" ]]; then
+            echo "::error::expected 'Xcode 26.6' from DEVELOPER_DIR=$DEVELOPER_DIR, got '$FIRST'"
+            exit 1
+          fi
       - run: brew install xcodegen
       - run: xcodegen generate
-      - name: Resolve an available iPhone simulator
+      - name: Resolve an available iPhone simulator at or below the pinned iOS SDK
         id: sim
         run: |
-          UDID=$(xcrun simctl list devices available --json | python3 -c '
-          import json, re, sys
+          SDKS="$(xcodebuild -showsdks)"
+          echo "$SDKS" | grep -i iphonesimulator || true
+          UDID=$(SDKS="$SDKS" xcrun simctl list devices available --json | python3 -c '
+          import json, os, re, sys
+          sdks = [tuple(int(n) for n in v.split(".")[:2])
+                  for v in re.findall(r"-sdk iphonesimulator(\d+(?:\.\d+)*)", os.environ["SDKS"])]
+          if not sdks: sys.exit("no iphonesimulator SDK in xcodebuild -showsdks")
+          cap = max(sdks)
           d = json.load(sys.stdin)["devices"]
           iphones = lambda k: [x for x in d[k] if x["name"].startswith("iPhone")]
-          rts = sorted((k for k in d if "SimRuntime.iOS-" in k and iphones(k)),
-                       key=lambda k: [int(n) for n in re.findall(r"\d+", k.split("iOS-")[1])])
-          if not rts: sys.exit("no available iPhone simulator on this runner")
+          ver = lambda k: tuple(int(n) for n in re.findall(r"\d+", k.split("iOS-")[1]))[:2]
+          rts = sorted((k for k in d if "SimRuntime.iOS-" in k and iphones(k) and ver(k) <= cap), key=ver)
+          cap_s = ".".join(map(str, cap))
+          if not rts: sys.exit(f"no available iPhone simulator with a runtime at or below iOS SDK {cap_s}")
+          print(f"iOS SDK cap {cap_s}; using runtime {rts[-1]}", file=sys.stderr)
           print(iphones(rts[-1])[0]["udid"])')
           echo "Using simulator $UDID"
           echo "udid=$UDID" >> "$GITHUB_OUTPUT"
-      - run: >
+      - name: Build and test
+        shell: bash   # bash -eo pipefail, so an xcodebuild failure is not masked by tee
+        env:
+          SIM_UDID: ${{ steps.sim.outputs.udid }}
+        run: >
           xcodebuild test -scheme MedReminder
-          -destination 'platform=iOS Simulator,id=${{ steps.sim.outputs.udid }}'
-          CODE_SIGNING_ALLOWED=NO
+          -destination "platform=iOS Simulator,id=$SIM_UDID"
+          -resultBundlePath "$RUNNER_TEMP/MedReminder.xcresult"
+          CODE_SIGNING_ALLOWED=NO 2>&1 | tee "$RUNNER_TEMP/xcodebuild-test.log"
+      - name: Count executed tests
+        id: count
+        if: always()
+        shell: bash
+        env:
+          XCODE_VERSION: ${{ steps.xcode.outputs.version }}
+        run: |
+          COUNT="$({ grep -Eo 'Executed [0-9]+ tests?' "$RUNNER_TEMP/xcodebuild-test.log" 2>/dev/null || true; } | tail -n 1 | tr -cd '0-9')"
+          echo "Test count (from xcodebuild log): ${COUNT:-missing}"
+          echo "count=$COUNT" >> "$GITHUB_OUTPUT"
+          {
+            echo "### iOS tests"
+            echo "- Test count (last \"Executed N tests\" line): ${COUNT:-missing}"
+            echo "- Xcode: ${XCODE_VERSION:-unknown} (DEVELOPER_DIR=$DEVELOPER_DIR)"
+            echo "- Runner image: ${ImageOS:-unknown} ${ImageVersion:-unknown}"
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload the result bundle
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: MedReminder-xcresult
+          path: ${{ runner.temp }}/MedReminder.xcresult
+          retention-days: 14
+          overwrite: true
+      - name: Fail on a missing or zero test count
+        shell: bash
+        env:
+          COUNT: ${{ steps.count.outputs.count }}
+        run: |
+          if [[ -z $COUNT ]] || ((10#$COUNT == 0)); then
+            echo "::error::the xcodebuild log has no non-zero 'Executed N tests' line (count: ${COUNT:-missing})"
+            exit 1
+          fi
+          echo "Test count guard passed: $COUNT tests"

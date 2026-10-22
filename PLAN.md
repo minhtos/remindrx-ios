@@ -209,7 +209,7 @@ This VM **cannot** build, compile, or test iOS code. `scripts/verify` must **nev
 - Writes `.claude/ci-green` containing the SHA and run URL, and prints them. Any other state (queued, in progress, failure, no run, gh not authenticated) → exit non-zero with a clear message. **Never report a guessed result.**
 
 **Required shape of `ios.yml`** (to be checked against Minh's version; I'll suggest edits rather than rewrite it):
-- Run on `macos-15` with a pinned Xcode version, on `pull_request` and `push` to `feat/**`, `fix/**`, `chore/**`.
+- Run on `macos-26` with Xcode 26.6 pinned (`DEVELOPER_DIR`), on `pull_request` and `push` to `feat/**`, `fix/**`, `chore/**`.
 - `brew install xcodegen` → `xcodegen generate` → `xcodebuild test -scheme <Scheme> -destination` (a simulator chosen dynamically through `xcrun simctl`, because simulator names change between runner images), with `CODE_SIGNING_ALLOWED=NO`.
 - Upload the `.xcresult` and write test counts to `$GITHUB_STEP_SUMMARY`.
 - No secrets needed, because nothing is signed.
@@ -240,7 +240,7 @@ Install the Linux Swift toolchain from swift.org (signed tarball, checked agains
 
 **Decisions also needed (short answers are fine):**
 - 4. Approve the **single bootstrap commit on `main`** (Stage B), or create the repo and first commit yourself.
-- 5. Accept the **two-stage gate** in §4.3, and approve the project-scoped `gh pr create` hook.
+- 5. Accept the **two-stage gate** in §4.3. The `gh pr create` hook is the VM-global opt-in `require-ci-green.sh` (installed 2026-10-21, PR #19).
 - 6. Choose a **subtitle**: "Scan labels, never miss a dose" or "Scan your label. Take on time."
 - 7. Should `BRIEF.md`, `TRACKER.md`, and `PLAN.md` be committed? They contain your first name and planning notes; the repo is private.
 - 8. Confirm the **Actions minutes budget**. Private-repo macOS minutes cost more than Linux minutes.

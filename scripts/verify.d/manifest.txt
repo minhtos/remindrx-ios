@@ -39,6 +39,9 @@
 # usage-error exception (exit 2 before the ci-green marker is touched); comment only, no behaviour change.
 # Updated by fix/pr16-followups (2026-10-21, PR #16 review #1/#2): scripts/verify header says a stale ci-green
 # records only its own SHA, and the exit legend reads "2 cannot evaluate / usage error"; comment only.
+# Updated by fix/ios-yml-pinning (2026-10-21, item #6): .github/workflows/ios.yml pinned to macos-26 + Xcode 26.6
+# (DEVELOPER_DIR, fail-fast version check), simulator runtime capped at the pinned iOS SDK, xcodebuild log + .xcresult
+# (artifact, 14 days), test count in the step summary, and the job fails on a missing or zero test count.
 07e409a236f49c6a77ad38f70be77a0918b5fba74ab02066de074a752e29e246  MedReminder/Models/NotificationBudget.swift
 610ad7d27ae80f871ea87b8dedadd278dde181f8201a6e5adcb2effb1dd8f46a  MedReminder/Models/Onboarding.swift
 a2784ab99182fdadf009c7da81e0d5fb18a6a7f87d448f621a7edc969f714ee5  MedReminder/Models/RefillPlanner.swift
@@ -47,7 +50,7 @@ a770c3500429b022a202a9944c441f4a7a74c8c1c5f51a483884ec918966943e  MedReminder/Vi
 b4722eb02a658492dcbf23f4ebe330f198fdc1d8d0f87eb3c5530744ae3484d4  README.md
 84080cf41969199afb9aafc2f184266195c18b1bc0279c13e8048aef14fdcdac  project.yml
 92ee32fa53c3bb2465d6d3c90829b07933f1321bb4dbd50a4ee6b58e0e69ff6b  scripts/make_appicon.py
-4be03c0f8e438ec118419ffc1e595d28714a887b1665e7a7232a103e90f796b7  .github/workflows/ios.yml
+2aae4d59760e9e32f7a3665f29646f74fc77dfd299c16ec854fa116c8c43d73b  .github/workflows/ios.yml
 a3ee191d4e9ea80785980822bcdad8c18dbb6f2938549bc9db2ef5ea3f64478d  .gitignore
 f0cd334b4ca178b9fe233a7b293b1ff1b478ffb5f7ba7488c87c548722e13692  DESIGN.md
 30c9e7da4ff28ec4be9742f990942c435c87d3c52e0ed850abb6270fbb5b825a  MedReminder/App/MedReminderApp.swift
