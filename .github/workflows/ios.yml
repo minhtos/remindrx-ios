@@ -11,7 +11,7 @@ jobs:
       - name: Require the pinned Xcode 26.6
         id: xcode
         run: |
-          OUT="$(xcodebuild -version)"
+          OUT="$(xcodebuild -version 2>&1)" || true
           echo "$OUT"
           FIRST="${OUT%%$'\n'*}"
           echo "version=$FIRST" >> "$GITHUB_OUTPUT"
@@ -26,7 +26,7 @@ jobs:
         run: |
           SDKS="$(xcodebuild -showsdks)"
           echo "$SDKS" | grep -i iphonesimulator || true
-          UDID=$(SDKS="$SDKS" xcrun simctl list devices available --json | python3 -c '
+          UDID=$(xcrun simctl list devices available --json | SDKS="$SDKS" python3 -c '
           import json, os, re, sys
           sdks = [tuple(int(n) for n in v.split(".")[:2])
                   for v in re.findall(r"-sdk iphonesimulator(\d+(?:\.\d+)*)", os.environ["SDKS"])]
