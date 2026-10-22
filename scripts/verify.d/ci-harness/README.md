@@ -5,7 +5,7 @@ throwaway git repo and runs it with a fake `gh` (`fake-gh`) and a fake `sleep` f
 network, no real GitHub calls and no real waiting. A fake `dirname` fails only on the `ci-green` path when a
 case asks for it; otherwise it runs the real one.
 
-## What it tests (60 cases)
+## What it tests (61 cases)
 
 - Exit codes: 0 green, 1 failed (failure, cancelled, mixed success + failure, failure + pending — failure
   wins), 2 cannot evaluate (`gh run list` fails, the jobs list or a job log API call fails, dirty tree,
@@ -32,6 +32,8 @@ case asks for it; otherwise it runs the real one.
 - Marker ownership: `.claude/ci-green` is written as exactly `<sha> <url>` only on green, removed on a
   non-green result, left alone on bad arguments; `.claude/verify-ok` is never deleted and its mtime never
   changes.
+- The harness itself: a nested run with a fake `cp` that fails on the script copy must stop with one
+  stderr line and exit 2 before any case runs (it used to run every case against a missing script).
 
 ## What this does NOT cover
 
@@ -64,8 +66,10 @@ VERBOSE=1 bash scripts/verify.d/ci-harness/run.sh  # show output for passing cas
 ```
 
 It prints one `PASS`/`FAIL` line per case and `harness: N passed, M failed`, and exits non-zero on any
-failure. If the verify-script path does not exist or is not readable, it prints
-`harness: verify script not found or not readable: <path>` and exits 2 before any case runs.
+failure. If the verify-script path does not exist, is not a regular file (e.g. a directory) or is not
+readable, it prints `harness: verify script not a readable regular file: <path>` and exits 2 before any
+case runs. If copying it into a scratch repo fails, it prints
+`harness: cannot copy verify script to <dir>/scripts/verify: <cp error>` and exits 2.
 
 ## Side effects
 
