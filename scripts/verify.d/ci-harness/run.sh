@@ -13,8 +13,11 @@ T=$(mktemp -d "$RUNS/run.XXXXXX")
 BIN=$T/bin REPO=$T/repo
 mkdir -p "$BIN" "$REPO/scripts" "$REPO/.claude"
 cp "$SRC/fake-gh" "$BIN/gh"
-printf '#!/bin/bash\necho "$*" >> "$FAKE_GH/sleeps"\n' > "$BIN/sleep"
-chmod +x "$BIN/gh" "$BIN/sleep"
+printf '#!/bin/bash\necho "$*" >> "$FAKE_GH/sleeps"\n[[ ! -f $FAKE_GH/sleep-fail ]]\n' > "$BIN/sleep"
+# dirname fails only on the ci-green path when $FAKE_GH/dirname-fail exists; otherwise the real one runs.
+printf '#!/bin/bash\n[[ -f ${FAKE_GH:-}/dirname-fail && $1 == */ci-green ]] && exit 1\nexec %q "$@"\n' \
+    "$(command -v dirname)" > "$BIN/dirname"
+chmod +x "$BIN/gh" "$BIN/sleep" "$BIN/dirname"
 cp "$SUT" "$REPO/scripts/verify"; chmod +x "$REPO/scripts/verify"
 printf '.claude/\n' > "$REPO/.gitignore"
 G() { git -C "$REPO" -c user.name=harness -c user.email=harness@example.com "$@"; }
@@ -40,7 +43,11 @@ check() {
     : > "$VOK"; touch -d '2026-01-01 00:00:00.123456789' "$VOK"
     local before out rc probs=()
     before=$(stat -c '%y' "$VOK")
-    out=$(cd "$REPO" && PATH="$BIN:$PATH" FAKE_GH="$FAKE_GH" ./scripts/verify "$@" 2>&1); rc=$?
+    if [[ -n ${CLOSE_STDOUT:-} ]]; then  # stderr captured, stdout closed
+        out=$(cd "$REPO" && PATH="$BIN:$PATH" FAKE_GH="$FAKE_GH" ./scripts/verify "$@" 2>&1 >&-); rc=$?
+    else
+        out=$(cd "$REPO" && PATH="$BIN:$PATH" FAKE_GH="$FAKE_GH" ./scripts/verify "$@" 2>&1); rc=$?
+    fi
     OUT=$out
     [[ $rc == "$want" ]] || probs+=("exit $rc, want $want")
     if [[ $marker == sha-url:* ]]; then
@@ -172,6 +179,54 @@ scenario "" "[$(run_json 210 completed success)]"; printf '2101\n2102\n' > "$FAK
 log_n 42 > "$FAKE_GH/joblog.2101"; printf '%s\n' "$LOG_NONE" > "$FAKE_GH/joblog.2102"
 check "two jobs, last has no Executed line -> keeps 42" 0 sha-url:210 --ci
 [[ $OUT == *"42 tests executed"* ]] || fail "two jobs, last count-less: want 42, $OUT"
+
+# L2: a git, sleep, filesystem or other failure in Stage C exits 2 with exactly one CANNOT EVALUATE line,
+# never a foreign exit code, and never fails open. Every case here failed against the pre-fix script.
+one_cannot() {  # one_cannot NAME REASON
+    local n; n=$(grep -c "CANNOT EVALUATE" <<< "$OUT")
+    [[ $n == 1 && $OUT == *"CANNOT EVALUATE — $2"* ]] && pass "$1: one CANNOT EVALUATE line: '$2'" \
+        || fail "$1: want one CANNOT EVALUATE line naming '$2', got $n: $OUT"
+}
+scenario "$LOG_OK" "[$(run_json 125 in_progress '')]"; : > "$FAKE_GH/sleep-fail"; stale
+check "--wait: sleep fails -> 2" 2 none --ci --wait
+one_cannot "sleep fails" "sleep failed"
+scenario "$LOG_OK" "[$(run_json 126 completed success)]"; stale
+cp "$REPO/.git/index" "$T/index.good"; printf 'garbage-index-bytes' > "$REPO/.git/index"
+check "corrupt index (git status fails) -> 2, not 0" 2 none --ci
+one_cannot "corrupt index" "git status failed"
+[[ -e $FAKE_GH/calls ]] && fail "corrupt index reached gh run list"
+cp "$T/index.good" "$REPO/.git/index"
+[[ -z "$(G status --porcelain)" ]] || fail "index not restored after the corrupt-index case"
+scenario "$LOG_OK" "[$(run_json 127 completed success)]"; stale
+CLOSE_STDOUT=1 check "stdout closed (ERR trap backstop) -> 2" 2 none --ci
+one_cannot "stdout closed" "unexpected failure"
+# The only unchecked $(...) whose failure fails the outer command: the trap must report once (main shell),
+# not again from inside the subshell.
+scenario "$LOG_OK" "[$(run_json 131 completed success)]"; : > "$FAKE_GH/dirname-fail"; stale
+check "marker dir unresolvable (dirname fails) -> 2" 2 none --ci
+one_cannot "dirname fails" "unexpected failure"
+if [[ $(id -u) == 0 ]]; then
+    echo "SKIP  read-only .claude/ cases (4 checks): running as root, so chmod cannot deny the write"
+else
+    trap 'chmod u+w "$T/repo/.claude"' EXIT  # an interrupted run still leaves the scratch dir deletable
+    scenario "$LOG_OK" "[$(run_json 128 completed success)]"; stale; chmod u-w "$REPO/.claude"
+    check "read-only .claude/ + stale ci-green -> 2" 2 stale --ci
+    one_cannot "read-only .claude/ + stale" "cannot remove stale ci-green"
+    [[ -e $FAKE_GH/calls ]] && fail "un-removable stale ci-green reached gh run list"
+    chmod u+w "$REPO/.claude"
+    scenario "$LOG_OK" "[$(run_json 129 completed success)]"; chmod u-w "$REPO/.claude"
+    check "read-only .claude/, green -> 2 (marker unwritable)" 2 none --ci
+    one_cannot "read-only .claude/, green" "CI green but could not write .claude/ci-green"
+    chmod u+w "$REPO/.claude"
+fi
+# A repo with no commits: everything is excluded so the tree reads clean and `git rev-parse HEAD` is reached.
+U=$T/unborn; mkdir -p "$U/scripts" "$U/.claude"; cp "$SUT" "$U/scripts/verify"; chmod +x "$U/scripts/verify"
+git -C "$U" init -q; mkdir -p "$U/.git/info"; printf '*\n' > "$U/.git/info/exclude"
+R0=$REPO V0=$VOK C0=$CIG; REPO=$U VOK=$U/.claude/verify-ok CIG=$U/.claude/ci-green
+scenario "$LOG_OK" "[$(run_json 130 completed success)]"; stale
+check "repo with no commits (unborn HEAD) -> 2" 2 none --ci
+one_cannot "no commits" "git rev-parse HEAD failed"
+REPO=$R0 VOK=$V0 CIG=$C0
 
 echo "harness: $PASS passed, $FAIL failed"
 ((FAIL == 0))
