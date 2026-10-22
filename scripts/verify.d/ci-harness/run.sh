@@ -7,7 +7,7 @@ SRC=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$SRC/../../.." && pwd)
 SUT=${1:-$ROOT/scripts/verify}
 [[ -f $SUT && -r $SUT ]] || { echo "harness: verify script not a readable regular file: $SUT" >&2; exit 2; }
-copy_sut() {  # copy_sut DIR — a failed copy would leave the cases running against a stale or missing script
+copy_sut() {  # copy_sut DIR — a failed copy would leave the cases running against a missing or non-executable script
     local err
     err=$({ cp "$SUT" "$1/scripts/verify" && chmod +x "$1/scripts/verify"; } 2>&1) \
         || { echo "harness: cannot copy verify script to $1/scripts/verify: ${err//$'\n'/ }" >&2; exit 2; }

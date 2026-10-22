@@ -9,7 +9,7 @@ iOS medication reminder: scan a prescription label, confirm the parsed direction
 - Package manager: none (no SwiftPM dependencies); Stage L tooling is Python 3 stdlib only
 - Verify: `./scripts/verify` (Stage L) and `./scripts/verify --ci` (Stage C)
 - `.project.json`: `conventions.test` is `./scripts/verify` because the VM-wide `_template` schema names its verify
-  command `test`. Here that is Stage L, which runs no tests; tests run only in CI, via `conventions.ci`.
+  command `test`. Here that is Stage L, which runs no tests; tests run only in CI (`ios.yml`), and `conventions.ci` checks that result.
 
 ## Conventions
 - Internal names stay `MedReminder` on purpose: source dirs `MedReminder/` + `MedReminderTests/`, targets, scheme
