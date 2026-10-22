@@ -5,7 +5,7 @@ import Foundation
 struct Reminder: Equatable {
     /// Priority under the budget, highest first. Lower tiers are deferred/dropped first.
     enum Kind: Int, Comparable {
-        case dose = 0       // slot reminders, snoozes and as-needed availability reminders: never evicted
+        case dose = 0       // slot reminders, snoozes, as-needed availability, the horizon notice: never evicted
         case refill = 1     // refill alerts at runout -7/-5, plus the renewal alert (see RefillPlanner)
         case followUp = 2   // missed-dose nudges: first to go when the budget is tight
 
@@ -22,10 +22,14 @@ struct Reminder: Equatable {
     static let followUpPrefix = "followup-"
     static let refillPrefix = "refill-"
     static let prnPrefix = "prn-"
+    static let horizonPrefix = "horizon-"
+    static let horizonNoticeID = "\(horizonPrefix)notice"
     static let doseTitle = "Time for your medication"
     static let prnTitle = "As-needed medication"
     static let refillTitle = "Time to plan a refill"
     static let renewalTitle = "Time to start a renewal"
+    static let horizonTitle = "Keep your reminders on schedule"
+    static let horizonBody = "Open RemindRx to set up your next few days of dose reminders."
     /// `minute` for reminders not tied to a dose slot, so slot-based clean-up never matches them.
     static let noSlot = -1
 
@@ -79,7 +83,15 @@ struct Reminder: Equatable {
                  body: "You may take \(name) again if needed.", minute: noSlot, doseEvent: nil)
     }
 
+    /// One fixed id ("horizon-notice"), so every re-plan replaces it. Dose tier so the budget never evicts it,
+    /// but not a dose: no Snooze action, no slot, and no medication names (it shows on the lock screen).
+    static func horizonNotice(at date: Date) -> Reminder {
+        Reminder(id: horizonNoticeID, kind: .dose, trigger: .at(date), title: horizonTitle, body: horizonBody,
+                 minute: noSlot, doseEvent: nil)
+    }
+
     var isPRNAvailability: Bool { id.hasPrefix(Reminder.prnPrefix) }
+    var isHorizonNotice: Bool { id.hasPrefix(Reminder.horizonPrefix) }
 }
 
 /// The only surface that touches the system notification center. `NotificationScheduler` is its
@@ -89,6 +101,7 @@ protocol ReminderCenter: AnyObject {
     func add(_ reminder: Reminder) async
     func removePending(ids: [String])
     func removeDelivered(minute: Int) async
+    func removeDelivered(ids: [String])
 }
 
 /// Pure budget rules for pending notifications. iOS keeps at most 64 and silently drops the
@@ -107,8 +120,12 @@ enum NotificationBudget {
     /// Doses + refills + renewals (32 + 12 + 6 = 50) still fit under `cap`.
     static let maxRenewalRequests = ScheduleLimits.maxMedications
     /// Dose tier, as-needed availability reminders: one fixed id per medication, so at most 6.
-    /// Everything but nudges together: 32 + 6 + 12 + 6 = 56, still under `cap`.
+    /// With doses and refill tier: 32 + 6 + 12 + 6 = 56, still under `cap`.
     static let maxPRNRequests = ScheduleLimits.maxMedications
+    /// Dose tier, end-of-horizon notice: one fixed id. Everything but nudges: 32 + 6 + 12 + 6 + 1 = 57 ≤ `cap`.
+    static let maxHorizonNoticeRequests = 1
+    /// How far past the horizon the notice looks for a dose: a week covers once a week, the longest gap.
+    static let horizonNoticeLookaheadDays = 7
 
     /// Picks what stays pending. For a repeated id the later entry wins. Ranked dose > refill > follow-up,
     /// earliest first; follow-ups past `maxNudgesPerDose` for one dose event are dropped, then the list is
@@ -167,6 +184,27 @@ enum NotificationBudget {
             }
         }
         return result
+    }
+
+    /// The end-of-horizon notice: at wake-up on the day before the first one-off dose the horizon has not
+    /// scheduled yet (weekday-only, every-other-day and weekly patterns, and daily medications sharing a slot
+    /// with them). Nil when every slot repeats daily, so nothing runs out. Wake-up is added to the day with
+    /// `calendar.date(byAdding:)`, the same arithmetic as dose reminders, so DST days agree.
+    static func horizonNotice(specs: [MedicationSpec], meals: MealTimes, now: Date,
+                              calendar: Calendar = .current) -> Reminder? {
+        guard let horizonEnd = calendar.date(byAdding: .day, value: horizonDays, to: calendar.startOfDay(for: now))
+        else { return nil }
+        let ahead = doseReminders(specs: specs, names: [:], meals: meals, now: now, calendar: calendar,
+                                  days: horizonDays + horizonNoticeLookaheadDays)
+        let first = ahead.compactMap { reminder -> Date? in
+            guard case .at(let date) = reminder.trigger, date >= horizonEnd else { return nil }
+            return date
+        }.min()
+        guard let first,
+              let dayBefore = calendar.date(byAdding: .day, value: -1, to: calendar.startOfDay(for: first)),
+              let fire = calendar.date(byAdding: .minute, value: meals.wake, to: dayBefore), fire > now
+        else { return nil }
+        return Reminder.horizonNotice(at: fire)
     }
 
     /// One "you may take it again" reminder per as-needed medication with a stated interval and the reminder

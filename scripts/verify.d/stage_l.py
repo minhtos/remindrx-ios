@@ -465,6 +465,9 @@ INVARIANTS = [
     ('internal pending cap = 60', f'{APP}/Models/NotificationBudget.swift', r'static let cap = 60\b'),
     ('dose reminder horizon = 3 days', f'{APP}/Models/NotificationBudget.swift', r'static let horizonDays = 3\b'),
     ('max 2 missed-dose nudges per dose', f'{APP}/Models/NotificationBudget.swift', r'static let maxNudgesPerDose = 2\b'),
+    # End-of-horizon notice (feat/horizon-notice): one fixed id, so the never-evicted tiers stay at 57 <= 60.
+    ('one end-of-horizon notice request', f'{APP}/Models/NotificationBudget.swift',
+     r'static let maxHorizonNoticeRequests = 1\b'),
     ('priority tiers: dose > refill > follow-up', f'{APP}/Models/NotificationBudget.swift',
      r'case dose = 0\b[^\n]*\n\s*case refill = 1\b[^\n]*\n\s*case followUp = 2\b'),
     ('notification identifier is per slot (day-minute), not per drug', f'{APP}/Models/NotificationBudget.swift',

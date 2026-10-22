@@ -34,9 +34,10 @@ final class NotificationScheduler {
         UNUserNotificationCenter.current().setNotificationCategories([category])
     }
 
-    /// Replenishes the rolling horizon: rebuilds slot reminders, refill alerts and nudges, keeping pending
-    /// snoozes. `Rescheduler.run` calls it on launch, foreground, medication/settings edits and after dose
-    /// actions, so a new fill date, quantity or frequency replaces the medication's old refill alerts.
+    /// Replenishes the rolling horizon: rebuilds slot reminders, the end-of-horizon notice, refill alerts and
+    /// nudges, keeping pending snoozes. `Rescheduler.run` calls it on launch, foreground, medication/settings
+    /// edits and after dose actions, so a new fill date, quantity or frequency replaces the medication's old
+    /// refill alerts.
     /// `names` maps medication id -> text shown in the notification body. `sync` (RefillSync, nil = off) moves
     /// refill and renewal alerts of synced medications to the shared sync date; dose reminders ignore it.
     /// `prn` holds the as-needed medications: each gets at most one "you may take it again" reminder under
@@ -66,23 +67,27 @@ final class NotificationScheduler {
             let refills = NotificationBudget.refillReminders(supplies: supplies, now: time, calendar: calendar,
                                                              sync: sync)
             let available = NotificationBudget.prnReminders(prn, now: time)
+            let notice = [NotificationBudget.horizonNotice(specs: specs, meals: meals, now: time,
+                                                           calendar: calendar)].compactMap { $0 }
             var nudgeSettings = followUps
             nudgeSettings.count = min(followUps.count, NotificationBudget.maxNudgesPerDose)
             let plan = FollowUpPlanner.plan(specs: specs, meals: meals, settings: nudgeSettings, resolved: resolved,
                                             snoozeUntil: snoozeUntil, now: time, calendar: calendar,
                                             horizonDays: NotificationBudget.horizonDays,
                                             budget: NotificationBudget.cap - doses.count - snoozeUntil.count
-                                                - available.count - refills.count)
+                                                - available.count - refills.count - notice.count)
             let nudges = plan.map {
                 Reminder.followUp(dayKey: $0.dayKey, minute: $0.minute, attempt: $0.attempt, at: $0.fireDate,
                                   list: $0.medicationIDs.compactMap { names[$0] }.joined(separator: "\n"))
             }
-            // Every refill and availability request is rebuilt, so those of deleted, PRN or ran-out medications
-            // (or with the reminder switched off) go too.
-            await commit(pending: pending, adding: doses + available + refills + nudges) {
+            // Every refill, availability and horizon-notice request is rebuilt, so those of deleted, PRN or
+            // ran-out medications (or with the reminder switched off), and a notice no longer needed, go too.
+            await commit(pending: pending, adding: doses + notice + available + refills + nudges) {
                 $0.id.hasPrefix(Reminder.slotPrefix) || $0.id.hasPrefix(Reminder.followUpPrefix)
-                    || $0.id.hasPrefix(Reminder.refillPrefix) || $0.isPRNAvailability
+                    || $0.id.hasPrefix(Reminder.refillPrefix) || $0.isPRNAvailability || $0.isHorizonNotice
             }
+            // `Rescheduler.run` only runs with the app open, so a notice already delivered is stale.
+            center.removeDelivered(ids: [Reminder.horizonNoticeID])
         }
     }
 
@@ -190,6 +195,11 @@ final class SystemReminderCenter: ReminderCenter {
             .map(\.request.identifier)
         center.removeDeliveredNotifications(withIdentifiers: ids)
     }
+
+    func removeDelivered(ids: [String]) {
+        guard !ids.isEmpty else { return }
+        center.removeDeliveredNotifications(withIdentifiers: ids)
+    }
 }
 
 private extension Reminder {
@@ -216,8 +226,10 @@ private extension Reminder {
         content.title = title
         content.body = body
         content.sound = .default
-        if kind == .refill || isPRNAvailability {
-            content.interruptionLevel = .active         // a heads-up, not a due dose: no Snooze action
+        // A heads-up, not a due dose: no DOSE category, so no Snooze action. A Snooze tap on the horizon notice
+        // would otherwise reach `NotificationDelegate` and add a bogus snooze for its `noSlot` minute.
+        if kind == .refill || isPRNAvailability || isHorizonNotice {
+            content.interruptionLevel = .active
         } else {
             content.categoryIdentifier = NotificationScheduler.categoryID
             content.interruptionLevel = .timeSensitive
