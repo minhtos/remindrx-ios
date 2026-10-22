@@ -44,3 +44,20 @@ iOS medication reminder: scan a prescription label, confirm the parsed direction
   - v1 limits: 6 medications, 8 time slots per day; notification budget at most 60 pending (iOS limit 64).
 - The name RemindRx is not trademark-cleared; any rename is pending with Minh. Do not relitigate naming.
 - Camera, real notifications, and entitlements need a real device. A green CI run does not cover them.
+
+## Traps
+- Format: trap -> cost -> correct move. Add an entry whenever an incident
+  teaches something a future session would otherwise relearn the hard way.
+  Never delete entries; correct them.
+- A VAR=value prefix on a shell pipeline applies only to the FIRST command
+  in the pipeline -> cost: the ios.yml simulator resolver's Python never
+  saw SDKS and died with KeyError; run 39712066897 failed in 21 seconds
+  before any test ran (commit 4044d35) -> correct move: pass the env var
+  to the command that reads it (the resolver's python3), not to xcrun at
+  the head of the pipe.
+- A hard-coded simulator destination rots when the runner image moves ->
+  cost: the scaffold workflow's iPhone 16 destination no longer existed
+  on macos-latest and the first CI run failed with xcodebuild exit 70
+  (run 39091128023) -> correct move: resolve an available iPhone
+  simulator at or below the pinned iOS SDK at runtime, as ios.yml now
+  does; never hard-code a device name.
