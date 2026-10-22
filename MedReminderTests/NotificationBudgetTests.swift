@@ -5,6 +5,7 @@ import XCTest
 final class FakeReminderCenter: ReminderCenter {
     private(set) var pending: [String: Reminder] = [:]
     private(set) var peak = 0
+    private(set) var removedDelivered: [String] = []
 
     func pendingReminders() async -> [Reminder] { Array(pending.values) }
 
@@ -18,6 +19,8 @@ final class FakeReminderCenter: ReminderCenter {
     }
 
     func removeDelivered(minute: Int) async {}
+
+    func removeDelivered(ids: [String]) { removedDelivered += ids }
 
     /// iOS drops one-off requests from the pending list once they fire.
     func deliver(upTo date: Date) {
