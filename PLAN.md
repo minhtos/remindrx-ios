@@ -221,7 +221,7 @@ CI can only check a commit that has been pushed. So:
 |---|---|
 | Local `git commit` on a `feat/`/`fix/`/`chore/` branch | Stage L green. `scripts/verify` (default = Stage L) refreshes `.claude/verify-ok`, which satisfies the global hook. **Here the marker only means "source checks passed". It never means "build passed".** |
 | `git push` of a feature branch | Stage L green. Pushing is how CI gets to run. Never push to `main` (apart from the Stage B bootstrap, if approved). |
-| `gh pr create --draft` | **Stage L + Stage C green for HEAD SHA.** Enforced by a **project-scoped** PreToolUse hook (`.claude/settings.json` + `.claude/hooks/require-ci-green.sh`) that blocks `gh pr create` unless `.claude/ci-green` matches `git rev-parse HEAD`. It doesn't touch the global hook. Needs approval. |
+| `gh pr create --draft` | **Stage L + Stage C green for HEAD SHA.** Enforced by a **VM-global** PreToolUse hook (`~/.claude/hooks/require-ci-green.sh`, installed 2026-10-21), opt-in per project via `.project.json` `conventions.ci`, that blocks `gh pr create` unless `.claude/ci-green` matches `git rev-parse HEAD`. |
 | Saying "done", "ready", or "builds" anywhere | Stage C green for that SHA, with the run URL quoted. |
 | Every PR body | Lists `scripts/verify` and `--ci` output, the run URL, and test counts. Under "skipped checks" it always states: *not built or run locally; no real-device test*. |
 

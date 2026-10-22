@@ -26,8 +26,9 @@ iOS medication reminder: scan a prescription label, confirm the parsed direction
   - Stage C — `./scripts/verify --ci [--wait]`: checks the `ios.yml` run for HEAD; needs a clean tree; writes
     `.claude/ci-green` (`<sha> <url>`) only when green with a non-zero test count (count from the green push run's
     job logs, else the first green run's — the output says which). The marker means green for that SHA only; it is
-    not cleared when HEAD moves. Required before any build claim or PR — a rule, not yet enforced (the
-    `require-ci-green` hook is deferred). `--ci` never touches `verify-ok`.
+    not cleared when HEAD moves. Required before any build claim or PR; the PR part is enforced on this VM by
+    the global hook `~/.claude/hooks/require-ci-green.sh` (opt-in per project via `.project.json` `conventions.ci`).
+    `--ci` never touches `verify-ok`.
   - `--ci` exit codes: 0 green, 1 failed, 2 cannot evaluate / usage error, 3 pending, 4 no run for HEAD.
 - Manifest ritual: a deliberate change to any file listed in `scripts/verify.d/manifest.txt` updates its hash and adds
   a dated changelog comment in the same change.
