@@ -55,6 +55,7 @@
 # (run 39718537008 failed on the already-passed 08:00 slot of the opening day).
 # Updated by chore/push-only-ci (2026-10-22, Actions quota exhausted): .github/workflows/ios.yml triggers are push
 # (paths-ignore '**.md') + workflow_dispatch instead of [push, pull_request]; nothing else in the workflow changed.
+# Updated by feature/scan-spike (2026-11-22): SettingsView gains a #if DEBUG "Debug" section linking the scan spike bench; no release-build change.
 6df92bd8599fcb7381117c4a64bb095b6cea6402ae6cacabc1a0176533d9308d  MedReminder/Models/NotificationBudget.swift
 610ad7d27ae80f871ea87b8dedadd278dde181f8201a6e5adcb2effb1dd8f46a  MedReminder/Models/Onboarding.swift
 a2784ab99182fdadf009c7da81e0d5fb18a6a7f87d448f621a7edc969f714ee5  MedReminder/Models/RefillPlanner.swift
@@ -84,7 +85,7 @@ c7e1ecefb04bb3175c673b1b5bf657be536518bce4dae576668b196536aa7368  MedReminder/Vi
 033759b56611b4c3e05381e8d8b7be41683297ce38220eff585578ec53078b92  MedReminder/Views/RefillStatusView.swift
 1fa5bd0214ce51df0ae3a35f130db541ecd34df3a638fe4ab2b2309b6f65c0ff  MedReminder/Views/RefillSyncView.swift
 0f7198a6320129195ca7583f65f227c8346b87bad7f9c7cef917d731b96a3038  MedReminder/Views/RefillUpdateSheets.swift
-2b98eb0f1f4374a18c4dc202dd06c39ea3556da023caa89f703b744abdcb369f  MedReminder/Views/SettingsView.swift
+2c7b4f2dbfe57e517b23f917357f3b630db3cd51ae15f0a60eb7e5a070ccef0b  MedReminder/Views/SettingsView.swift
 5898afc250bfa1cfc588b60c83f2f1166ba0225ac00cc7e534a232305e829cbc  MedReminder/Views/SwipeToConfirm.swift
 c0e98eb4738130b2866115b35d09316e53cfe2dda2d8921391e40957e0e89201  MedReminder/Views/TodayView.swift
 1398f33de0f50099044258c08369a7054b90cc8bb8625aee8d145d6ad79d20da  MedReminderTests/FollowUpPlannerTests.swift

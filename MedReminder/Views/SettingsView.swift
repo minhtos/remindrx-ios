@@ -60,6 +60,12 @@ struct SettingsView: View {
                     Text("Allow notifications, and consider Time Sensitive alerts, so reminders break through Focus modes.")
                 }
 
+                #if DEBUG
+                Section("Debug") {
+                    NavigationLink("Scan spike bench") { ScanSpikeBenchView() }
+                }
+                #endif
+
                 Section("About") {
                     Text("RemindRx helps you remember your medications. It does not give medical advice. Always follow your prescriber's and pharmacist's instructions.")
                         .font(Theme.Font.caption).foregroundStyle(Theme.Palette.inkMuted)
